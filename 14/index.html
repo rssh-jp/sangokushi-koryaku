@@ -10,7 +10,7 @@
   <script defer src="./app.js"></script>
 </head>
 <body>
-  <header class="site-header">
+  <header id="list-header" class="site-header">
     <div class="container">
       <nav aria-label="作品選択">
         <a class="back-link" href="../index.html">← 作品選択に戻る</a>
@@ -21,7 +21,7 @@
     </div>
   </header>
 
-  <main class="container">
+  <main id="list-page" class="container">
     <section class="search-panel" aria-labelledby="search-title">
       <div class="section-heading">
         <div>
@@ -70,16 +70,17 @@
     </section>
   </main>
 
-  <dialog id="officer-dialog" aria-labelledby="dialog-title">
-    <div class="dialog-header">
+  <main id="detail-page" class="detail-page" hidden>
+    <a id="back-to-list" class="detail-back" href="./">← 武将一覧に戻る</a>
+    <div class="detail-header">
       <div>
         <p class="eyebrow">OFFICER DETAILS</p>
-        <h2 id="dialog-title"></h2>
+        <h1 id="detail-title" tabindex="-1">武将詳細</h1>
       </div>
-      <button id="close-dialog" class="button button-quiet" type="button" aria-label="詳細を閉じる">閉じる ×</button>
     </div>
-    <div id="dialog-content" class="detail-content"></div>
+    <p id="detail-error" class="error" role="alert" hidden></p>
+    <div id="detail-content" class="detail-content"></div>
     <div id="detail-tooltip" class="detail-tooltip" role="tooltip" hidden></div>
-  </dialog>
+  </main>
 </body>
 </html>

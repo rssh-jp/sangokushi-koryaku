@@ -55,6 +55,28 @@ function changeSort(state, field) {
   return { field, direction, officers: sortOfficers(state.officers, field, direction) };
 }
 
+function restoreOfficerOrder(officers, names) {
+  const byName = new Map(officers.map(officer => [officer.name, officer]));
+  if (!Array.isArray(names) || names.length !== officers.length || byName.size !== officers.length
+      || new Set(names).size !== names.length || names.some(name => !byName.has(name))) {
+    throw new Error('一覧の並び順が現在の武将データと一致しません。');
+  }
+  return names.map(name => byName.get(name));
+}
+
+function findDetailOfficer(officers, hash) {
+  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+  const entries = [...params.entries()];
+  if (entries.length !== 1 || entries[0][0] !== 'officer' || !entries[0][1]) {
+    throw new Error('武将の指定がありません。');
+  }
+  const matches = officers.filter(officer => officer.name === entries[0][1]);
+  if (matches.length !== 1) {
+    throw new Error(matches.length ? '同名の武将を特定できません。' : '指定された武将が見つかりません。');
+  }
+  return matches[0];
+}
+
 function getDetailSections(fields) {
   const numbered = (prefix, count) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`);
   const sections = [
@@ -74,11 +96,11 @@ function getDetailSections(fields) {
       ['義兄弟', numbered('義兄弟', 2)], ['親愛武将', numbered('親愛武将', 8)],
       ['嫌悪武将', numbered('嫌悪武将', 7)],
     ] },
-    { title: '説明・出典', wide: true, entries: [
-      ['説明', ['説明']], ['詳細URL', ['detail_url']],
+    { title: '説明', wide: true, entries: [
+      ['説明', ['説明']],
     ] },
   ];
-  const covered = new Set(['name', ...sections.flatMap(section => section.entries.flatMap(([, keys]) => keys))]);
+  const covered = new Set(['name', 'detail_url', ...sections.flatMap(section => section.entries.flatMap(([, keys]) => keys))]);
   const extras = fields.filter(field => !covered.has(field));
   if (extras.length) {
     sections.push({ title: 'その他', wide: true, entries: extras.map(field => [field, [field]]) });
@@ -119,10 +141,19 @@ async function decryptOfficers(payload) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { matchesOfficer, sortOfficers, changeSort, getDetailSections, getReferenceInfo, decryptOfficers };
+  module.exports = {
+    matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
+    getDetailSections, getReferenceInfo, decryptOfficers,
+  };
 }
 
 if (typeof document !== 'undefined') {
+  const listHeader = document.getElementById('list-header');
+  const listPage = document.getElementById('list-page');
+  const detailPage = document.getElementById('detail-page');
+  const detailError = document.getElementById('detail-error');
+  const detailTitle = document.getElementById('detail-title');
+  const backToList = document.getElementById('back-to-list');
   const resultsList = document.getElementById('results-list');
   const tableContainer = document.getElementById('results-table-container');
   const tableHeader = tableContainer.querySelector('thead');
@@ -131,11 +162,17 @@ if (typeof document !== 'undefined') {
   const emptyMessage = document.getElementById('empty-message');
   const allFields = document.getElementById('all-fields');
   const filters = document.getElementById('filters');
-  const dialog = document.getElementById('officer-dialog');
-  const detailContent = document.getElementById('dialog-content');
+  const detailContent = document.getElementById('detail-content');
   const tooltip = document.getElementById('detail-tooltip');
 
   async function initialize() {
+    function setPageVisibility(isDetail) {
+      listHeader.hidden = isDetail;
+      listPage.hidden = isDetail;
+      detailPage.hidden = !isDetail;
+    }
+
+    setPageVisibility(Boolean(location.hash));
     let officers;
     try {
       officers = await decryptOfficers(globalThis.OFFICERS_ENCRYPTED);
@@ -146,6 +183,8 @@ if (typeof document !== 'undefined') {
       console.error('武将データの読み込みに失敗しました。', error);
       errorMessage.textContent = '武将データを読み込めませんでした。データファイルとブラウザーの対応状況を確認してください。';
       errorMessage.hidden = false;
+      detailError.textContent = errorMessage.textContent;
+      detailError.hidden = false;
       resultCount.textContent = '';
       return;
     }
@@ -185,12 +224,11 @@ if (typeof document !== 'undefined') {
     function positionTooltip() {
       if (!activeTrigger || tooltip.hidden) return;
       const anchor = activeTrigger.getBoundingClientRect();
-      const dialogBox = dialog.getBoundingClientRect();
       const bounds = {
-        left: Math.max(8, dialogBox.left + 8),
-        right: Math.min(window.innerWidth - 8, dialogBox.right - 8),
-        top: Math.max(8, dialogBox.top + 8),
-        bottom: Math.min(window.innerHeight - 8, dialogBox.bottom - 8),
+        left: 8,
+        right: window.innerWidth - 8,
+        top: 8,
+        bottom: window.innerHeight - 8,
       };
       tooltip.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
       tooltip.style.maxHeight = `min(60dvh, 430px, ${Math.max(0, bounds.bottom - bounds.top)}px)`;
@@ -266,7 +304,7 @@ if (typeof document !== 'undefined') {
       return value;
     }
 
-    function addFilter() {
+    function addFilter(condition) {
       const row = document.createElement('div');
       row.className = 'filter-row';
 
@@ -278,11 +316,13 @@ if (typeof document !== 'undefined') {
         option.textContent = labelFor(field);
         select.append(option);
       }
+      if (condition) select.value = condition.field;
 
       const input = document.createElement('input');
       input.type = 'search';
       input.placeholder = '検索する文字を入力';
       input.setAttribute('aria-label', '項目の検索文字');
+      if (condition) input.value = condition.value;
 
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -300,14 +340,13 @@ if (typeof document !== 'undefined') {
     }
 
     function showDetails(officer) {
-      const title = document.getElementById('dialog-title');
-      title.textContent = officer.name || '—';
-      title.dataset.field = 'name';
+      detailTitle.textContent = officer.name || '—';
+      detailTitle.dataset.field = 'name';
       const fragment = document.createDocumentFragment();
       for (const section of getDetailSections(fields)) {
         const panel = document.createElement('section');
         panel.className = section.wide ? 'detail-panel detail-panel-wide' : 'detail-panel';
-        const heading = document.createElement('h3');
+        const heading = document.createElement('h2');
         heading.textContent = section.title;
         const list = document.createElement('dl');
         list.className = 'detail-list';
@@ -325,19 +364,34 @@ if (typeof document !== 'undefined') {
         fragment.append(panel);
       }
       detailContent.replaceChildren(fragment);
-      dialog.showModal();
+      document.title = `${officer.name} | 三國志14`;
     }
 
     function createRow(officer) {
       const row = document.createElement('tr');
       const nameCell = document.createElement('th');
       nameCell.scope = 'row';
-      const name = document.createElement('button');
-      name.type = 'button';
+      const name = document.createElement('a');
       name.className = 'officer-link';
+      name.dataset.officerName = officer.name;
       name.textContent = officer.name;
       name.setAttribute('aria-label', `${officer.name}の詳細`);
-      name.addEventListener('click', () => showDetails(officer));
+      name.href = `#${new URLSearchParams({ officer: officer.name })}`;
+      name.addEventListener('click', event => {
+        if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const listState = captureListState(officer.name);
+        try {
+          history.replaceState({ listState }, '', location.href);
+          history.pushState({ listState, fromList: true }, '', name.href);
+        } catch (error) {
+          console.error('一覧の状態を保存できませんでした。', error);
+          errorMessage.textContent = '一覧の状態を保存できませんでした。詳細ページを開けません。';
+          errorMessage.hidden = false;
+          return;
+        }
+        showRoute();
+      });
       nameCell.append(name);
       row.append(nameCell);
 
@@ -395,6 +449,89 @@ if (typeof document !== 'undefined') {
       positionTableHeader();
     }
 
+    function captureListState(selectedName) {
+      return {
+        allFields: allFields.value,
+        filters: [...filters.children].map(row => ({
+          field: row.querySelector('select').value,
+          value: row.querySelector('input').value,
+        })),
+        field: sortState.field,
+        direction: sortState.direction,
+        order: sortState.officers.map(officer => officer.name),
+        selectedName,
+        scrollY: window.scrollY,
+        scrollLeft: tableContainer.scrollLeft,
+      };
+    }
+
+    function restoreListState(state) {
+      const sortFields = [...tableContainer.querySelectorAll('[data-sort]')].map(button => button.dataset.sort);
+      if (!state || typeof state.allFields !== 'string' || !Array.isArray(state.filters)
+          || state.filters.some(condition => !condition || !fields.includes(condition.field) || typeof condition.value !== 'string')
+          || !sortFields.includes(state.field) || !['ascending', 'descending'].includes(state.direction)
+          || typeof state.selectedName !== 'string'
+          || !Number.isFinite(state.scrollY) || state.scrollY < 0
+          || !Number.isFinite(state.scrollLeft) || state.scrollLeft < 0) {
+        throw new Error('一覧の状態が不正です。');
+      }
+      const ordered = restoreOfficerOrder(officers, state.order);
+      sortState = { field: state.field, direction: state.direction, officers: ordered };
+      allFields.value = state.allFields;
+      filters.replaceChildren();
+      for (const condition of state.filters) addFilter(condition);
+      render();
+      requestAnimationFrame(() => {
+        tableContainer.scrollLeft = state.scrollLeft;
+        window.scrollTo(0, state.scrollY);
+        const selected = [...resultsList.querySelectorAll('.officer-link')]
+          .find(link => link.dataset.officerName === state.selectedName);
+        if (selected) selected.focus({ preventScroll: true });
+        positionTableHeader();
+      });
+    }
+
+    function showRoute() {
+      hideTooltip();
+      const isDetail = Boolean(location.hash);
+      setPageVisibility(isDetail);
+      if (!isDetail) {
+        document.title = '武将検索 | 三國志14';
+        if (history.state?.listState) {
+          try {
+            restoreListState(history.state.listState);
+          } catch (error) {
+            console.error('一覧の状態を復元できませんでした。', error);
+            errorMessage.textContent = '一覧の状態を復元できませんでした。検索条件を確認してください。';
+            errorMessage.hidden = false;
+          }
+        }
+        return;
+      }
+
+      detailTitle.textContent = '武将詳細';
+      detailTitle.removeAttribute('data-field');
+      detailContent.replaceChildren();
+      detailError.hidden = true;
+      try {
+        const officer = findDetailOfficer(officers, location.hash);
+        showDetails(officer);
+        if (!details) {
+          detailError.textContent = '個性・戦法・陣形の詳細情報を読み込めませんでした。';
+          detailError.hidden = false;
+        }
+      } catch (error) {
+        console.error('武将詳細を表示できませんでした。', error);
+        detailError.textContent = `武将詳細を表示できませんでした。${error.message}`;
+        detailError.hidden = false;
+        document.title = '武将詳細 | 三國志14';
+      }
+      window.scrollTo(0, 0);
+      detailTitle.focus({ preventScroll: true });
+    }
+
+    history.scrollRestoration = 'manual';
+    window.addEventListener('hashchange', showRoute);
     window.addEventListener('scroll', positionTableHeader, { passive: true });
     window.addEventListener('resize', positionTableHeader);
     for (const button of tableContainer.querySelectorAll('[data-sort]')) {
@@ -403,32 +540,37 @@ if (typeof document !== 'undefined') {
         render();
       });
     }
-    document.getElementById('add-filter').addEventListener('click', addFilter);
+    document.getElementById('add-filter').addEventListener('click', () => addFilter());
     document.getElementById('clear-search').addEventListener('click', () => {
       allFields.value = '';
       filters.replaceChildren();
       addFilter();
       render();
     });
-    document.getElementById('close-dialog').addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', hideTooltip);
-    dialog.addEventListener('pointerdown', event => {
+    backToList.addEventListener('click', event => {
+      if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
+          && history.state?.fromList) {
+        event.preventDefault();
+        history.back();
+      }
+    });
+    detailPage.addEventListener('pointerdown', event => {
       if (activeTrigger && !activeTrigger.contains(event.target) && !tooltip.contains(event.target)) hideTooltip();
     });
-    dialog.addEventListener('scroll', positionTooltip);
+    window.addEventListener('scroll', positionTooltip, { passive: true });
     window.addEventListener('resize', positionTooltip);
     tooltip.addEventListener('pointerenter', () => clearTimeout(hideTimer));
     tooltip.addEventListener('pointerleave', scheduleTooltipHide);
-    dialog.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
+    detailPage.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !tooltip.hidden) {
         event.preventDefault();
-        if (!tooltip.hidden) hideTooltip();
-        else dialog.close();
+        hideTooltip();
       }
     });
     allFields.addEventListener('input', render);
     addFilter();
     render();
+    showRoute();
   }
 
   initialize();

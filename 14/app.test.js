@@ -3,7 +3,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createCipheriv, randomBytes } = require('node:crypto');
-const { matchesOfficer, sortOfficers, changeSort, getDetailSections, getReferenceInfo, decryptOfficers } = require('./app.js');
+const {
+  matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
+  getDetailSections, getReferenceInfo, decryptOfficers,
+} = require('./app.js');
 
 const officer = { name: '劉備', '読み': 'リュウビ', '統率': '78', '個性1': '仁政', '説明': '' };
 
@@ -82,17 +85,40 @@ test('別の列で並べ替えても同値の武将は直前の順序を維持�
   assert.deepEqual(state.officers.map(row => row.name), ['エ', 'ウ', 'イ', 'ア']);
 });
 
+test('一覧に戻る際、同値の武将を含む並び順を復元する', () => {
+  const rows = [{ name: 'ア' }, { name: 'イ' }, { name: 'ウ' }];
+  assert.deepEqual(restoreOfficerOrder(rows, ['ウ', 'ア', 'イ']), [rows[2], rows[0], rows[1]]);
+  assert.throws(() => restoreOfficerOrder(rows, ['ウ', 'ア', 'ア']));
+  assert.throws(() => restoreOfficerOrder(rows, ['ウ', 'ア', '不存在']));
+});
+
+test('武将ごとのURLから武将を特定し、不正なURLや同名は拒否する', () => {
+  const rows = [{ name: '関羽' }, { name: '曹操' }];
+  assert.equal(findDetailOfficer(rows, '#officer=%E9%96%A2%E7%BE%BD'), rows[0]);
+  assert.throws(() => findDetailOfficer(rows, '#officer='));
+  assert.throws(() => findDetailOfficer(rows, '#officer=不存在'));
+  assert.throws(() => findDetailOfficer(rows, '#officer=関羽&officer=曹操'));
+  assert.throws(() => findDetailOfficer([rows[0], rows[0]], '#officer=関羽'));
+});
+
 test('詳細は関連する項目をまとめ、追加項目も省略しない', () => {
-  const sections = getDetailSections(['name', '読み', '個性1', '個性5', '戦法1', '追加項目']);
+  const sections = getDetailSections(['name', '読み', '個性1', '個性5', '戦法1', 'detail_url', '追加項目']);
   const fields = sections.flatMap(section => section.entries.flatMap(([, keys]) => keys));
   assert.equal(fields.length, new Set(fields).size);
   assert.equal(fields.includes('name'), false);
+  assert.equal(fields.includes('detail_url'), false);
   assert.ok(['読み', '個性1', '個性5', '戦法1', '追加項目'].every(field => fields.includes(field)));
   assert.deepEqual(
     sections.find(section => section.title === '個性・方針').entries[0][1],
     ['個性1', '個性2', '個性3', '個性4', '個性5'],
   );
   assert.deepEqual(sections.at(-1).entries, [['追加項目', ['追加項目']]]);
+});
+
+test('詳細URLは詳細に表示しなくても検索対象に残る', () => {
+  const row = { ...officer, detail_url: 'https://example.test/officer/1' };
+  assert.equal(matchesOfficer(row, [{ field: 'detail_url', value: 'officer/1' }]), true);
+  assert.equal(matchesOfficer(row, [{ field: '', value: 'officer/1' }]), true);
 });
 
 test('個性・戦法の表記違いを対応付け、未登録は明示する', () => {
