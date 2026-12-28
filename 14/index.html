@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>武将検索 | 三國志14</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./data/officers.encrypted.js"></script>
+  <script defer src="./data/details.encrypted.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container">
+      <p class="eyebrow">三國志14 攻略情報</p>
+      <h1>武将検索</h1>
+      <p>名前や能力、個性などから武将を探せます。</p>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="search-panel" aria-labelledby="search-title">
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">SEARCH</p>
+          <h2 id="search-title">武将を探す</h2>
+        </div>
+        <button id="clear-search" class="button button-quiet" type="button">条件をクリア</button>
+      </div>
+      <label class="field-label" for="all-fields">すべての項目から検索</label>
+      <input id="all-fields" type="search" placeholder="名前、個性、戦法などを入力" autocomplete="off">
+      <div class="filter-heading">
+        <h3>項目を指定して検索</h3>
+        <button id="add-filter" class="button button-outline" type="button">＋ 条件を追加</button>
+      </div>
+      <div id="filters"></div>
+      <p class="hint">複数の条件を入力した場合、いずれかに一致する武将を表示します。</p>
+    </section>
+
+    <section class="results" aria-labelledby="results-title">
+      <div class="results-heading">
+        <div>
+          <p class="eyebrow">OFFICERS</p>
+          <h2 id="results-title">武将一覧</h2>
+        </div>
+        <p id="result-count" class="result-count" role="status" aria-live="polite">データを読み込んでいます…</p>
+      </div>
+      <p id="error-message" class="error" role="alert" hidden></p>
+      <p id="empty-message" class="empty" hidden>条件に一致する武将は見つかりませんでした。</p>
+      <div id="results-table-container" class="table-container" role="region" aria-label="武将一覧の表" tabindex="0" hidden>
+        <table class="officer-table">
+          <thead>
+            <tr>
+              <th scope="col" data-sort-column="name"><button type="button" class="sort-button" data-sort="name">名前 <span aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort-column="読み"><button type="button" class="sort-button" data-sort="読み">読み <span aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort-column="統率"><button type="button" class="sort-button" data-sort="統率">統率 <span aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort-column="武力"><button type="button" class="sort-button" data-sort="武力">武力 <span aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort-column="知力"><button type="button" class="sort-button" data-sort="知力">知力 <span aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort-column="政治"><button type="button" class="sort-button" data-sort="政治">政治 <span aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort-column="魅力"><button type="button" class="sort-button" data-sort="魅力">魅力 <span aria-hidden="true"></span></button></th>
+              <th scope="col" data-sort-column="個性"><button type="button" class="sort-button" data-sort="個性">個性 <span aria-hidden="true"></span></button></th>
+            </tr>
+          </thead>
+          <tbody id="results-list"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="officer-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-header">
+      <div>
+        <p class="eyebrow">OFFICER DETAILS</p>
+        <h2 id="dialog-title"></h2>
+      </div>
+      <button id="close-dialog" class="button button-quiet" type="button" aria-label="詳細を閉じる">閉じる ×</button>
+    </div>
+    <div id="dialog-content" class="detail-content"></div>
+    <div id="detail-tooltip" class="detail-tooltip" role="tooltip" hidden></div>
+  </dialog>
+</body>
+</html>

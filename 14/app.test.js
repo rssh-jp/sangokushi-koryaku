@@ -1,0 +1,144 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createCipheriv, randomBytes } = require('node:crypto');
+const { matchesOfficer, sortOfficers, changeSort, getDetailSections, getReferenceInfo, decryptOfficers } = require('./app.js');
+
+const officer = { name: '劉備', '読み': 'リュウビ', '統率': '78', '個性1': '仁政', '説明': '' };
+
+test('条件が空なら全武将に一致する', () => {
+  assert.equal(matchesOfficer(officer, [{ field: '', value: '  ' }]), true);
+});
+
+test('全項目から部分一致で検索する', () => {
+  assert.equal(matchesOfficer(officer, [{ field: '', value: 'ュウ' }]), true);
+  assert.equal(matchesOfficer(officer, [{ field: '', value: '仁政' }]), true);
+  assert.equal(matchesOfficer(officer, [{ field: '', value: '不存在' }]), false);
+});
+
+test('指定項目のみを部分一致で検索する', () => {
+  assert.equal(matchesOfficer(officer, [{ field: '個性1', value: '仁' }]), true);
+  assert.equal(matchesOfficer(officer, [{ field: 'name', value: '仁' }]), false);
+  assert.equal(matchesOfficer(officer, [{ field: '統率', value: '7' }]), true);
+});
+
+test('複数条件は空欄を除き、いずれかに一致すればよい', () => {
+  assert.equal(matchesOfficer(officer, [
+    { field: 'name', value: '曹' },
+    { field: '個性1', value: '仁' },
+    { field: '', value: '' },
+  ]), true);
+  assert.equal(matchesOfficer(officer, [
+    { field: 'name', value: '曹' },
+    { field: '個性1', value: '勇' },
+  ]), false);
+});
+
+test('読みは日本語の順に並び、元の配列は変更しない', () => {
+  const rows = [{ '読み': 'リュウビ' }, { '読み': 'カンウ' }, { '読み': 'チョウヒ' }];
+  assert.deepEqual(sortOfficers(rows, '読み', 'ascending').map(row => row['読み']), [
+    'カンウ', 'チョウヒ', 'リュウビ',
+  ]);
+  assert.equal(rows[0]['読み'], 'リュウビ');
+});
+
+test('能力値は数値として並べ、空欄は両方向で末尾にする', () => {
+  const rows = [{ '統率': '9' }, { '統率': '' }, { '統率': '100' }, { '統率': '20' }];
+  assert.deepEqual(sortOfficers(rows, '統率', 'descending').map(row => row['統率']), [
+    '100', '20', '9', '',
+  ]);
+  assert.deepEqual(sortOfficers(rows, '統率', 'ascending').map(row => row['統率']), [
+    '9', '20', '100', '',
+  ]);
+});
+
+test('個性を先頭から順に比較し、個性なしは両方向で末尾にする', () => {
+  const rows = [
+    { name: 'なし' },
+    { name: '後', '個性1': '個性A', '個性2': '個性C' },
+    { name: '前', '個性1': '個性A', '個性2': '個性B' },
+  ];
+  assert.deepEqual(sortOfficers(rows, '個性', 'ascending').map(row => row.name), ['前', '後', 'なし']);
+  assert.deepEqual(sortOfficers(rows, '個性', 'descending').map(row => row.name), ['後', '前', 'なし']);
+});
+
+test('別の列で並べ替えても同値の武将は直前の順序を維持する', () => {
+  const rows = [
+    { name: 'ア', '統率': '30', '武力': '80', '知力': '70' },
+    { name: 'イ', '統率': '90', '武力': '80', '知力': '70' },
+    { name: 'ウ', '統率': '50', '武力': '85', '知力': '70' },
+    { name: 'エ', '統率': '70', '武力': '80', '知力': '60' },
+  ];
+  let state = { field: '読み', direction: 'ascending', officers: rows };
+  state = changeSort(state, '統率');
+  assert.deepEqual(state.officers.map(row => row.name), ['イ', 'エ', 'ウ', 'ア']);
+  state = changeSort(state, '武力');
+  assert.deepEqual(state.officers.map(row => row.name), ['ウ', 'イ', 'エ', 'ア']);
+  state = changeSort(state, '知力');
+  assert.deepEqual(state.officers.map(row => row.name), ['ウ', 'イ', 'ア', 'エ']);
+  state = changeSort(state, '知力');
+  assert.equal(state.direction, 'ascending');
+  assert.deepEqual(state.officers.map(row => row.name), ['エ', 'ウ', 'イ', 'ア']);
+});
+
+test('詳細は関連する項目をまとめ、追加項目も省略しない', () => {
+  const sections = getDetailSections(['name', '読み', '個性1', '個性5', '戦法1', '追加項目']);
+  const fields = sections.flatMap(section => section.entries.flatMap(([, keys]) => keys));
+  assert.equal(fields.length, new Set(fields).size);
+  assert.equal(fields.includes('name'), false);
+  assert.ok(['読み', '個性1', '個性5', '戦法1', '追加項目'].every(field => fields.includes(field)));
+  assert.deepEqual(
+    sections.find(section => section.title === '個性・方針').entries[0][1],
+    ['個性1', '個性2', '個性3', '個性4', '個性5'],
+  );
+  assert.deepEqual(sections.at(-1).entries, [['追加項目', ['追加項目']]]);
+});
+
+test('個性・戦法の表記違いを対応付け、未登録は明示する', () => {
+  const details = {
+    個性: { 諌止: { 説明: '個性の説明' }, 地理: { 説明: '地理の説明' } },
+    戦法: { 虚誘掩殺: { '戦法(条件)': '虚誘掩殺(賈詡)', '依存・効果': '戦法の効果' } },
+    陣形: {},
+  };
+  assert.deepEqual(getReferenceInfo(details, '個性1', '諫止'), {
+    title: '諫止', entries: [['説明', '個性の説明']],
+  });
+  assert.equal(getReferenceInfo(details, '個性2', '地利').entries[0][1], '地理の説明');
+  assert.deepEqual(getReferenceInfo(details, '戦法1', '虛誘掩殺'), {
+    title: '虚誘掩殺(賈詡)', entries: [['依存・効果', '戦法の効果']],
+  });
+  assert.equal(getReferenceInfo(details, '戦法2', '未登録').entries[0][1], '詳細情報は登録されていません。');
+  assert.equal(getReferenceInfo(details, '個性3', ''), null);
+  assert.equal(getReferenceInfo(details, '名前', '人物'), null);
+});
+
+test('陣形の詳細は全項目を表示し、空欄と不明値を区別する', () => {
+  const details = { 個性: {}, 戦法: {}, 陣形: { 魚鱗: { 機動: '?', 攻軍: '30', 戦法発動: '0' } } };
+  const info = getReferenceInfo(details, '陣形1', '魚鱗');
+  assert.equal(info.entries.length, 11);
+  assert.equal(Object.fromEntries(info.entries)['機動'], '?');
+  assert.equal(Object.fromEntries(info.entries)['攻軍'], '30');
+  assert.equal(Object.fromEntries(info.entries)['戦法発動'], '0');
+  assert.equal(Object.fromEntries(info.entries)['防御'], '—');
+});
+
+test('暗号化したデータを復号でき、破損したデータは拒否する', async () => {
+  const key = randomBytes(32);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([
+    cipher.update(JSON.stringify([officer])),
+    cipher.final(),
+    cipher.getAuthTag(),
+  ]);
+  const payload = {
+    key: key.toString('base64'),
+    iv: iv.toString('base64'),
+    ciphertext: encrypted.toString('base64'),
+  };
+  assert.deepEqual(await decryptOfficers(payload), [officer]);
+  encrypted[0] ^= 1;
+  payload.ciphertext = encrypted.toString('base64');
+  await assert.rejects(decryptOfficers(payload));
+});

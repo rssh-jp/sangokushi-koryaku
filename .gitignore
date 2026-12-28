@@ -1,0 +1,14 @@
+/tmp/
+
+# Dependencies, generated output, and caches
+node_modules/
+dist/
+coverage/
+.cache/
+
+# Local configuration and operating system files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

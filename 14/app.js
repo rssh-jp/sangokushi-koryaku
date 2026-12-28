@@ -1,0 +1,419 @@
+'use strict';
+
+function matchesOfficer(officer, conditions) {
+  const active = conditions
+    .map(({ field, value }) => ({ field, value: value.trim() }))
+    .filter(({ value }) => value !== '');
+
+  return active.length === 0 || active.some(({ field, value }) => {
+    if (field === '') {
+      return Object.values(officer).some(item => String(item).includes(value));
+    }
+    return String(officer[field] ?? '').includes(value);
+  });
+}
+
+const statFields = ['統率', '武力', '知力', '政治', '魅力'];
+const traitFields = ['個性1', '個性2', '個性3', '個性4', '個性5'];
+const formationDetailFields = ['機動', '攻軍', '防御', '攻城', '破城', '弓', '一騎', '戦法発動', '強化戦法', 'ダメージ戦法', '攻城戦'];
+const referenceAliases = {
+  個性: { 諫止: '諌止', 地利: '地理' },
+  戦法: { 虛誘掩殺: '虚誘掩殺' },
+};
+const textCollator = new Intl.Collator('ja');
+
+function sortOfficers(officers, field, direction) {
+  const valuesFor = officer => field === '個性'
+    ? traitFields.map(key => officer[key] || '').filter(Boolean)
+    : [officer[field] || ''];
+
+  return [...officers].sort((left, right) => {
+    const a = valuesFor(left);
+    const b = valuesFor(right);
+    const aEmpty = a.length === 0 || a[0] === '';
+    const bEmpty = b.length === 0 || b[0] === '';
+    if (aEmpty || bEmpty) return Number(aEmpty) - Number(bEmpty);
+
+    let comparison = 0;
+    if (statFields.includes(field)) {
+      comparison = Number(a[0]) - Number(b[0]);
+    } else {
+      for (let index = 0; index < Math.min(a.length, b.length); index++) {
+        comparison = textCollator.compare(a[index], b[index]);
+        if (comparison !== 0) break;
+      }
+      if (comparison === 0) comparison = a.length - b.length;
+    }
+    return direction === 'ascending' ? comparison : -comparison;
+  });
+}
+
+function changeSort(state, field) {
+  const direction = state.field === field && state.direction === 'descending'
+    ? 'ascending'
+    : 'descending';
+  return { field, direction, officers: sortOfficers(state.officers, field, direction) };
+}
+
+function getDetailSections(fields) {
+  const numbered = (prefix, count) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`);
+  const sections = [
+    { title: '基本情報', entries: [
+      ['読み', ['読み']], ['カテゴリ', ['category']], ['性別', ['性別']],
+      ['生年', ['生年']], ['没年', ['没年']], ['寿命', ['寿命']],
+    ] },
+    { title: '能力', entries: statFields.map(field => [field, [field]]) },
+    { title: '個性・方針', entries: [
+      ['個性', traitFields], ['主義', ['主義']], ['政策', ['政策']],
+    ] },
+    { title: '戦法・陣形', entries: [
+      ['戦法', numbered('戦法', 5)], ['陣形', numbered('陣形', 5)],
+    ] },
+    { title: '人物関係', wide: true, entries: [
+      ['父親', ['父親']], ['母親', ['母親']], ['配偶者', ['配偶者']],
+      ['義兄弟', numbered('義兄弟', 2)], ['親愛武将', numbered('親愛武将', 8)],
+      ['嫌悪武将', numbered('嫌悪武将', 7)],
+    ] },
+    { title: '説明・出典', wide: true, entries: [
+      ['説明', ['説明']], ['詳細URL', ['detail_url']],
+    ] },
+  ];
+  const covered = new Set(['name', ...sections.flatMap(section => section.entries.flatMap(([, keys]) => keys))]);
+  const extras = fields.filter(field => !covered.has(field));
+  if (extras.length) {
+    sections.push({ title: 'その他', wide: true, entries: extras.map(field => [field, [field]]) });
+  }
+  return sections;
+}
+
+function getReferenceInfo(details, field, value) {
+  const match = /^(個性|戦法|陣形)[1-5]$/.exec(field);
+  if (!match || !value) return null;
+  const type = match[1];
+  const name = referenceAliases[type]?.[value] || value;
+  const collection = details[type];
+  if (!Object.hasOwn(collection, name)) {
+    return { title: value, entries: [['', '詳細情報は登録されていません。']] };
+  }
+  const item = collection[name];
+  if (type === '個性') return { title: value, entries: [['説明', item['説明']]] };
+  if (type === '戦法') return { title: item['戦法(条件)'], entries: [['依存・効果', item['依存・効果']]] };
+  return {
+    title: value,
+    entries: formationDetailFields.map(key => [key, item[key] || '—']),
+  };
+}
+
+async function decryptOfficers(payload) {
+  if (!globalThis.crypto?.subtle) {
+    throw new Error('Web Crypto APIを利用できません。');
+  }
+  const decode = value => Uint8Array.from(atob(value), character => character.charCodeAt(0));
+  const key = await crypto.subtle.importKey('raw', decode(payload.key), 'AES-GCM', false, ['decrypt']);
+  const plaintext = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: decode(payload.iv) },
+    key,
+    decode(payload.ciphertext),
+  );
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = { matchesOfficer, sortOfficers, changeSort, getDetailSections, getReferenceInfo, decryptOfficers };
+}
+
+if (typeof document !== 'undefined') {
+  const resultsList = document.getElementById('results-list');
+  const tableContainer = document.getElementById('results-table-container');
+  const resultCount = document.getElementById('result-count');
+  const errorMessage = document.getElementById('error-message');
+  const emptyMessage = document.getElementById('empty-message');
+  const allFields = document.getElementById('all-fields');
+  const filters = document.getElementById('filters');
+  const dialog = document.getElementById('officer-dialog');
+  const detailContent = document.getElementById('dialog-content');
+  const tooltip = document.getElementById('detail-tooltip');
+
+  async function initialize() {
+    let officers;
+    try {
+      officers = await decryptOfficers(globalThis.OFFICERS_ENCRYPTED);
+      if (!Array.isArray(officers) || officers.length === 0) {
+        throw new Error('武将データが空または不正です。');
+      }
+    } catch (error) {
+      console.error('武将データの読み込みに失敗しました。', error);
+      errorMessage.textContent = '武将データを読み込めませんでした。データファイルとブラウザーの対応状況を確認してください。';
+      errorMessage.hidden = false;
+      resultCount.textContent = '';
+      return;
+    }
+
+    let details;
+    try {
+      details = await decryptOfficers(globalThis.DETAILS_ENCRYPTED);
+      if (!details || !['個性', '戦法', '陣形'].every(key => details[key] && typeof details[key] === 'object')) {
+        throw new Error('詳細データの形式が不正です。');
+      }
+    } catch (error) {
+      console.error('項目の詳細データの読み込みに失敗しました。', error);
+      errorMessage.textContent = '個性・戦法・陣形の詳細情報を読み込めませんでした。武将検索は利用できます。';
+      errorMessage.hidden = false;
+    }
+
+    const fields = Object.keys(officers[0]);
+    const labels = { name: '名前', category: 'カテゴリ', detail_url: '詳細URL' };
+    const labelFor = field => labels[field] || field;
+    let sortState = {
+      field: '読み',
+      direction: 'ascending',
+      officers: sortOfficers(officers, '読み', 'ascending'),
+    };
+    let activeTrigger = null;
+    let tooltipPinned = false;
+    let hideTimer;
+
+    function hideTooltip() {
+      clearTimeout(hideTimer);
+      if (activeTrigger) activeTrigger.removeAttribute('aria-describedby');
+      activeTrigger = null;
+      tooltipPinned = false;
+      tooltip.hidden = true;
+    }
+
+    function positionTooltip() {
+      if (!activeTrigger || tooltip.hidden) return;
+      const anchor = activeTrigger.getBoundingClientRect();
+      const dialogBox = dialog.getBoundingClientRect();
+      const bounds = {
+        left: Math.max(8, dialogBox.left + 8),
+        right: Math.min(window.innerWidth - 8, dialogBox.right - 8),
+        top: Math.max(8, dialogBox.top + 8),
+        bottom: Math.min(window.innerHeight - 8, dialogBox.bottom - 8),
+      };
+      tooltip.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
+      tooltip.style.maxHeight = `min(60dvh, 430px, ${Math.max(0, bounds.bottom - bounds.top)}px)`;
+      const box = tooltip.getBoundingClientRect();
+      const left = Math.max(bounds.left, Math.min(anchor.left, bounds.right - box.width));
+      const below = anchor.bottom + 8;
+      const top = below + box.height <= bounds.bottom
+        ? below
+        : Math.max(bounds.top, Math.min(anchor.top - box.height - 8, bounds.bottom - box.height));
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${top}px`;
+    }
+
+    function showTooltip(trigger, info) {
+      clearTimeout(hideTimer);
+      if (activeTrigger !== trigger) {
+        if (activeTrigger) activeTrigger.removeAttribute('aria-describedby');
+        tooltipPinned = false;
+      }
+      activeTrigger = trigger;
+      const title = document.createElement('strong');
+      title.className = 'detail-tooltip-title';
+      title.textContent = info.title;
+      const list = document.createElement('dl');
+      list.className = 'detail-tooltip-list';
+      for (const [label, text] of info.entries) {
+        const term = document.createElement('dt');
+        const description = document.createElement('dd');
+        term.textContent = label;
+        description.textContent = text;
+        list.append(term, description);
+      }
+      tooltip.replaceChildren(title, list);
+      tooltip.hidden = false;
+      trigger.setAttribute('aria-describedby', tooltip.id);
+      positionTooltip();
+    }
+
+    function scheduleTooltipHide() {
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(() => {
+        if (activeTrigger && !tooltipPinned && document.activeElement !== activeTrigger
+          && !activeTrigger.matches(':hover') && !tooltip.matches(':hover')) {
+          hideTooltip();
+        }
+      }, 120);
+    }
+
+    function createDetailValue(officer, field) {
+      const text = officer[field] || '';
+      const info = details && getReferenceInfo(details, field, text);
+      const value = document.createElement(info ? 'button' : 'span');
+      value.dataset.field = field;
+      value.textContent = text || '—';
+      if (info) {
+        value.type = 'button';
+        value.className = 'detail-term';
+        value.addEventListener('pointerenter', event => {
+          if (event.pointerType !== 'touch') showTooltip(value, info);
+        });
+        value.addEventListener('pointerleave', scheduleTooltipHide);
+        value.addEventListener('focus', () => showTooltip(value, info));
+        value.addEventListener('blur', scheduleTooltipHide);
+        value.addEventListener('click', () => {
+          if (activeTrigger === value && tooltipPinned) {
+            hideTooltip();
+          } else {
+            showTooltip(value, info);
+            tooltipPinned = true;
+          }
+        });
+      }
+      return value;
+    }
+
+    function addFilter() {
+      const row = document.createElement('div');
+      row.className = 'filter-row';
+
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', '検索する項目');
+      for (const field of fields) {
+        const option = document.createElement('option');
+        option.value = field;
+        option.textContent = labelFor(field);
+        select.append(option);
+      }
+
+      const input = document.createElement('input');
+      input.type = 'search';
+      input.placeholder = '検索する文字を入力';
+      input.setAttribute('aria-label', '項目の検索文字');
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'button button-quiet';
+      remove.textContent = '削除';
+      remove.setAttribute('aria-label', 'この検索条件を削除');
+      remove.addEventListener('click', () => {
+        row.remove();
+        render();
+      });
+      select.addEventListener('change', render);
+      input.addEventListener('input', render);
+      row.append(select, input, remove);
+      filters.append(row);
+    }
+
+    function showDetails(officer) {
+      const title = document.getElementById('dialog-title');
+      title.textContent = officer.name || '—';
+      title.dataset.field = 'name';
+      const fragment = document.createDocumentFragment();
+      for (const section of getDetailSections(fields)) {
+        const panel = document.createElement('section');
+        panel.className = section.wide ? 'detail-panel detail-panel-wide' : 'detail-panel';
+        const heading = document.createElement('h3');
+        heading.textContent = section.title;
+        const list = document.createElement('dl');
+        list.className = 'detail-list';
+        for (const [label, keys] of section.entries) {
+          const term = document.createElement('dt');
+          const description = document.createElement('dd');
+          term.textContent = label;
+          keys.forEach((field, index) => {
+            if (index > 0) description.append(document.createTextNode(' / '));
+            description.append(createDetailValue(officer, field));
+          });
+          list.append(term, description);
+        }
+        panel.append(heading, list);
+        fragment.append(panel);
+      }
+      detailContent.replaceChildren(fragment);
+      dialog.showModal();
+    }
+
+    function createRow(officer) {
+      const row = document.createElement('tr');
+      const nameCell = document.createElement('th');
+      nameCell.scope = 'row';
+      const name = document.createElement('button');
+      name.type = 'button';
+      name.className = 'officer-link';
+      name.textContent = officer.name;
+      name.setAttribute('aria-label', `${officer.name}の詳細`);
+      name.addEventListener('click', () => showDetails(officer));
+      nameCell.append(name);
+      row.append(nameCell);
+
+      const values = [
+        officer['読み'] || '—',
+        ...statFields.map(field => officer[field] || '—'),
+        traitFields.map(field => officer[field]).filter(Boolean).join(' / ') || '—',
+      ];
+      for (const value of values) {
+        const cell = document.createElement('td');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      return row;
+    }
+
+    function render() {
+      const conditions = [{ field: '', value: allFields.value }];
+      for (const row of filters.children) {
+        conditions.push({
+          field: row.querySelector('select').value,
+          value: row.querySelector('input').value,
+        });
+      }
+      const matches = sortState.officers.filter(officer => matchesOfficer(officer, conditions));
+      resultCount.textContent = `${matches.length.toLocaleString('ja-JP')}人`;
+      emptyMessage.hidden = matches.length > 0;
+      tableContainer.hidden = matches.length === 0;
+      for (const header of tableContainer.querySelectorAll('[data-sort-column]')) {
+        const active = header.dataset.sortColumn === sortState.field;
+        if (active) {
+          header.setAttribute('aria-sort', sortState.direction);
+        } else {
+          header.removeAttribute('aria-sort');
+        }
+        header.querySelector('span').textContent = active
+          ? (sortState.direction === 'ascending' ? '▲' : '▼')
+          : '↕';
+      }
+      const fragment = document.createDocumentFragment();
+      for (const officer of matches) fragment.append(createRow(officer));
+      resultsList.replaceChildren(fragment);
+    }
+
+    for (const button of tableContainer.querySelectorAll('[data-sort]')) {
+      button.addEventListener('click', () => {
+        sortState = changeSort(sortState, button.dataset.sort);
+        render();
+      });
+    }
+    document.getElementById('add-filter').addEventListener('click', addFilter);
+    document.getElementById('clear-search').addEventListener('click', () => {
+      allFields.value = '';
+      filters.replaceChildren();
+      addFilter();
+      render();
+    });
+    document.getElementById('close-dialog').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', hideTooltip);
+    dialog.addEventListener('pointerdown', event => {
+      if (activeTrigger && !activeTrigger.contains(event.target) && !tooltip.contains(event.target)) hideTooltip();
+    });
+    dialog.addEventListener('scroll', positionTooltip);
+    window.addEventListener('resize', positionTooltip);
+    tooltip.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+    tooltip.addEventListener('pointerleave', scheduleTooltipHide);
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!tooltip.hidden) hideTooltip();
+        else dialog.close();
+      }
+    });
+    allFields.addEventListener('input', render);
+    addFilter();
+    render();
+  }
+
+  initialize();
+}
