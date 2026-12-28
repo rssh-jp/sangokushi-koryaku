@@ -2,25 +2,52 @@
 
 function matchesOfficer(officer, conditions) {
   const active = conditions
-    .map(({ field, value }) => ({ field, value: value.trim() }))
+    .map(({ field, fields, value }) => ({ field, fields, value: value.trim() }))
     .filter(({ value }) => value !== '');
 
-  return active.length === 0 || active.some(({ field, value }) => {
+  return active.length === 0 || active.some(({ field, fields, value }) => {
     if (field === '') {
       return Object.values(officer).some(item => String(item).includes(value));
+    }
+    if (fields) {
+      return fields.some(key => String(officer[key] ?? '').includes(value));
     }
     return String(officer[field] ?? '').includes(value);
   });
 }
 
+const numbered = (prefix, count) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`);
 const statFields = ['統率', '武力', '知力', '政治', '魅力'];
-const traitFields = ['個性1', '個性2', '個性3', '個性4', '個性5'];
+const traitFields = numbered('個性', 5);
+const tacticFields = numbered('戦法', 5);
+const formationFields = numbered('陣形', 5);
+const relationshipEntries = [
+  ['父親', ['父親']], ['母親', ['母親']], ['配偶者', ['配偶者']],
+  ['義兄弟', numbered('義兄弟', 2)], ['親愛武将', numbered('親愛武将', 8)],
+  ['嫌悪武将', numbered('嫌悪武将', 7)],
+];
+const categoryFields = {
+  個性: traitFields,
+  戦法: tacticFields,
+  陣形: formationFields,
+  人名: ['name', ...relationshipEntries.flatMap(([, keys]) => keys)],
+};
 const formationDetailFields = ['機動', '攻軍', '防御', '攻城', '破城', '弓', '一騎', '戦法発動', '強化戦法', 'ダメージ戦法', '攻城戦'];
 const referenceAliases = {
   個性: { 諫止: '諌止', 地利: '地理' },
   戦法: { 虛誘掩殺: '虚誘掩殺' },
 };
 const textCollator = new Intl.Collator('ja');
+
+function getCategoryOptions(officers, fields) {
+  const values = new Set();
+  for (const officer of officers) {
+    for (const field of fields) {
+      if (officer[field]) values.add(officer[field]);
+    }
+  }
+  return [...values].sort(textCollator.compare);
+}
 
 function sortOfficers(officers, field, direction) {
   const valuesFor = officer => field === '個性'
@@ -78,7 +105,6 @@ function findDetailOfficer(officers, hash) {
 }
 
 function getDetailSections(fields) {
-  const numbered = (prefix, count) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`);
   const sections = [
     { title: '基本情報', entries: [
       ['読み', ['読み']], ['カテゴリ', ['category']], ['性別', ['性別']],
@@ -89,13 +115,9 @@ function getDetailSections(fields) {
       ['個性', traitFields], ['主義', ['主義']], ['政策', ['政策']],
     ] },
     { title: '戦法・陣形', entries: [
-      ['戦法', numbered('戦法', 5)], ['陣形', numbered('陣形', 5)],
+      ['戦法', tacticFields], ['陣形', formationFields],
     ] },
-    { title: '人物関係', wide: true, entries: [
-      ['父親', ['父親']], ['母親', ['母親']], ['配偶者', ['配偶者']],
-      ['義兄弟', numbered('義兄弟', 2)], ['親愛武将', numbered('親愛武将', 8)],
-      ['嫌悪武将', numbered('嫌悪武将', 7)],
-    ] },
+    { title: '人物関係', wide: true, entries: relationshipEntries },
     { title: '説明', wide: true, entries: [
       ['説明', ['説明']],
     ] },
@@ -126,6 +148,35 @@ function getReferenceInfo(details, field, value) {
   };
 }
 
+function getTacticGroups(options, details) {
+  const groups = new Map();
+  for (const value of options) {
+    const name = referenceAliases.戦法[value] || value;
+    const info = details?.戦法?.[name];
+    const effect = info?.['依存・効果'];
+    const dependency = effect ? effect.split(',')[0].trim() : '詳細情報なし';
+    const damageMatch = effect?.match(/ダメージ\s*([+-]?\d+(?:\.\d+)?)/);
+    const entry = { value, damage: damageMatch ? Number(damageMatch[1]) : null };
+    if (!groups.has(dependency)) groups.set(dependency, []);
+    groups.get(dependency).push(entry);
+  }
+  const priority = dependency => {
+    if (dependency === '武力') return 0;
+    if (dependency === '知力') return 1;
+    return 2;
+  };
+  return [...groups].sort(([a], [b]) => priority(a) - priority(b) || textCollator.compare(a, b))
+    .map(([dependency, entries]) => ({
+      dependency,
+      entries: entries.sort((a, b) => {
+        if (a.damage === null || b.damage === null) {
+          return Number(a.damage === null) - Number(b.damage === null) || textCollator.compare(a.value, b.value);
+        }
+        return b.damage - a.damage || textCollator.compare(a.value, b.value);
+      }),
+    }));
+}
+
 async function decryptOfficers(payload) {
   if (!globalThis.crypto?.subtle) {
     throw new Error('Web Crypto APIを利用できません。');
@@ -143,7 +194,7 @@ async function decryptOfficers(payload) {
 if (typeof module !== 'undefined') {
   module.exports = {
     matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
-    getDetailSections, getReferenceInfo, decryptOfficers,
+    categoryFields, getCategoryOptions, getTacticGroups, getDetailSections, getReferenceInfo, decryptOfficers,
   };
 }
 
@@ -162,6 +213,7 @@ if (typeof document !== 'undefined') {
   const emptyMessage = document.getElementById('empty-message');
   const allFields = document.getElementById('all-fields');
   const filters = document.getElementById('filters');
+  const categoryFilters = document.getElementById('category-filters');
   const detailContent = document.getElementById('detail-content');
   const tooltip = document.getElementById('detail-tooltip');
 
@@ -363,6 +415,153 @@ if (typeof document !== 'undefined') {
       filters.append(row);
     }
 
+    function addCategoryFilter(category, keys, index) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'category-filter';
+      const label = document.createElement('label');
+      const input = document.createElement('input');
+      const list = document.createElement('ul');
+      const options = getCategoryOptions(officers, keys);
+      const tacticGroups = category === '戦法' ? getTacticGroups(options, details) : null;
+      let matches = [];
+      let optionElements = [];
+      let activeIndex = -1;
+
+      input.id = `category-filter-${index}`;
+      input.type = 'search';
+      input.autocomplete = 'off';
+      input.placeholder = `${category}を選択・入力`;
+      input.dataset.category = category;
+      input.setAttribute('role', 'combobox');
+      input.setAttribute('aria-autocomplete', 'list');
+      input.setAttribute('aria-expanded', 'false');
+      input.setAttribute('aria-controls', `category-options-${index}`);
+      label.htmlFor = input.id;
+      label.textContent = category;
+      list.id = `category-options-${index}`;
+      list.className = 'category-options';
+      if (category === '個性' || category === '戦法') list.classList.add('category-options-detailed');
+      list.setAttribute('role', 'listbox');
+      list.setAttribute('aria-label', `${category}の候補`);
+      list.hidden = true;
+
+      function closeOptions() {
+        list.hidden = true;
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+        activeIndex = -1;
+      }
+
+      function showOptions() {
+        const wasHidden = list.hidden;
+        const query = input.value.trim();
+        const groups = tacticGroups
+          ? tacticGroups.map(group => ({
+            ...group, entries: group.entries.filter(entry => entry.value.includes(query)),
+          })).filter(group => group.entries.length)
+          : [{ entries: options.filter(option => option.includes(query)).map(value => ({ value })) }];
+        matches = groups.flatMap(group => group.entries.map(entry => entry.value));
+        optionElements = [];
+        const fragment = document.createDocumentFragment();
+        for (const group of groups) {
+          let container = fragment;
+          if (group.dependency) {
+            const groupElement = document.createElement('li');
+            groupElement.dataset.dependency = group.dependency;
+            groupElement.setAttribute('role', 'group');
+            groupElement.setAttribute('aria-label', group.dependency);
+            const heading = document.createElement('div');
+            heading.className = 'category-group-heading';
+            heading.setAttribute('aria-hidden', 'true');
+            heading.textContent = `依存先：${group.dependency}`;
+            container = document.createElement('ul');
+            container.setAttribute('role', 'presentation');
+            container.className = 'category-option-group';
+            groupElement.append(heading, container);
+            fragment.append(groupElement);
+          }
+          for (const entry of group.entries) {
+            const option = document.createElement('li');
+            option.className = 'category-option';
+            option.id = `${list.id}-${optionElements.length}`;
+            option.dataset.value = entry.value;
+            option.setAttribute('role', 'option');
+            option.setAttribute('aria-selected', 'false');
+            const name = document.createElement('span');
+            name.className = 'category-option-name';
+            name.textContent = entry.value;
+            option.append(name);
+            if (category === '個性' || category === '戦法') {
+              const description = document.createElement('span');
+              description.className = 'category-option-description';
+              description.textContent = details
+                ? getReferenceInfo(details, `${category}1`, entry.value).entries[0][1]
+                : '詳細情報を読み込めませんでした。';
+              option.append(description);
+            }
+            optionElements.push(option);
+            container.append(option);
+          }
+        }
+        list.replaceChildren(fragment);
+        list.hidden = matches.length === 0;
+        input.setAttribute('aria-expanded', String(matches.length > 0));
+        input.removeAttribute('aria-activedescendant');
+        activeIndex = -1;
+        if (wasHidden && !list.hidden) list.scrollIntoView({ block: 'nearest' });
+      }
+
+      function chooseOption(value) {
+        input.value = value;
+        input.focus({ preventScroll: true });
+        closeOptions();
+        render();
+      }
+
+      input.addEventListener('focus', showOptions);
+      input.addEventListener('click', () => {
+        if (list.hidden) showOptions();
+      });
+      input.addEventListener('input', () => {
+        showOptions();
+        render();
+      });
+      input.addEventListener('blur', event => {
+        if (event.relatedTarget && !wrapper.contains(event.relatedTarget)) closeOptions();
+      });
+      input.addEventListener('keydown', event => {
+        if (event.isComposing) return;
+        if (event.key === 'Escape') {
+          closeOptions();
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          if (list.hidden) showOptions();
+          if (!matches.length) return;
+          event.preventDefault();
+          if (activeIndex >= 0) optionElements[activeIndex].setAttribute('aria-selected', 'false');
+          activeIndex = event.key === 'ArrowDown'
+            ? (activeIndex + 1) % matches.length
+            : (activeIndex < 0 ? matches.length - 1 : (activeIndex - 1 + matches.length) % matches.length);
+          const option = optionElements[activeIndex];
+          option.setAttribute('aria-selected', 'true');
+          input.setAttribute('aria-activedescendant', option.id);
+          option.scrollIntoView({ block: 'nearest' });
+        } else if (event.key === 'Enter' && activeIndex >= 0 && !list.hidden) {
+          event.preventDefault();
+          chooseOption(matches[activeIndex]);
+        }
+      });
+      list.addEventListener('click', event => {
+        const option = event.target.closest('[role="option"]');
+        if (option && list.contains(option)) chooseOption(option.dataset.value);
+      });
+      document.addEventListener('pointerdown', event => {
+        if (!wrapper.contains(event.target)) closeOptions();
+      });
+      window.addEventListener('blur', closeOptions);
+      wrapper.append(label, input, list);
+      categoryFilters.append(wrapper);
+    }
+
     function showDetails(officer) {
       detailTitle.textContent = officer.name || '—';
       detailTitle.dataset.field = 'name';
@@ -446,6 +645,9 @@ if (typeof document !== 'undefined') {
 
     function render() {
       const conditions = [{ field: '', value: allFields.value }];
+      for (const input of categoryFilters.querySelectorAll('input')) {
+        conditions.push({ fields: categoryFields[input.dataset.category], value: input.value });
+      }
       for (const row of filters.children) {
         conditions.push({
           field: row.querySelector('select').value,
@@ -476,6 +678,8 @@ if (typeof document !== 'undefined') {
     function captureListState(selectedName) {
       return {
         allFields: allFields.value,
+        categories: Object.fromEntries([...categoryFilters.querySelectorAll('input')]
+          .map(input => [input.dataset.category, input.value])),
         filters: [...filters.children].map(row => ({
           field: row.querySelector('select').value,
           value: row.querySelector('input').value,
@@ -492,6 +696,8 @@ if (typeof document !== 'undefined') {
     function restoreListState(state) {
       const sortFields = [...tableContainer.querySelectorAll('[data-sort]')].map(button => button.dataset.sort);
       if (!state || typeof state.allFields !== 'string' || !Array.isArray(state.filters)
+          || (state.categories !== undefined && (!state.categories || typeof state.categories !== 'object'
+            || Object.keys(categoryFields).some(category => typeof state.categories[category] !== 'string')))
           || state.filters.some(condition => !condition || !fields.includes(condition.field) || typeof condition.value !== 'string')
           || !sortFields.includes(state.field) || !['ascending', 'descending'].includes(state.direction)
           || typeof state.selectedName !== 'string'
@@ -502,6 +708,9 @@ if (typeof document !== 'undefined') {
       const ordered = restoreOfficerOrder(officers, state.order);
       sortState = { field: state.field, direction: state.direction, officers: ordered };
       allFields.value = state.allFields;
+      for (const input of categoryFilters.querySelectorAll('input')) {
+        input.value = state.categories === undefined ? '' : state.categories[input.dataset.category];
+      }
       filters.replaceChildren();
       for (const condition of state.filters) addFilter(condition);
       render();
@@ -567,6 +776,7 @@ if (typeof document !== 'undefined') {
     document.getElementById('add-filter').addEventListener('click', () => addFilter());
     document.getElementById('clear-search').addEventListener('click', () => {
       allFields.value = '';
+      for (const input of categoryFilters.querySelectorAll('input')) input.value = '';
       filters.replaceChildren();
       addFilter();
       render();
@@ -592,6 +802,7 @@ if (typeof document !== 'undefined') {
       }
     });
     allFields.addEventListener('input', render);
+    Object.entries(categoryFields).forEach(([category, keys], index) => addCategoryFilter(category, keys, index));
     addFilter();
     render();
     showRoute();

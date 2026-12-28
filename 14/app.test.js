@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { createCipheriv, randomBytes } = require('node:crypto');
 const {
   matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
-  getDetailSections, getReferenceInfo, decryptOfficers,
+  categoryFields, getCategoryOptions, getTacticGroups, getDetailSections, getReferenceInfo, decryptOfficers,
 } = require('./app.js');
 
 const officer = { name: '劉備', '読み': 'リュウビ', '統率': '78', '個性1': '仁政', '説明': '' };
@@ -36,6 +36,56 @@ test('複数条件は空欄を除き、いずれかに一致すればよい', ()
     { field: 'name', value: '曹' },
     { field: '個性1', value: '勇' },
   ]), false);
+});
+
+test('カテゴリ検索は番号にかかわらず部分一致し、人名は本人と人物関係を対象にする', () => {
+  const row = {
+    name: '劉備', 個性5: '仁政', 戦法3: '火矢', 陣形4: '魚鱗',
+    父親: '劉弘', 親愛武将8: '諸葛亮', 嫌悪武将7: '曹操',
+  };
+  for (const [category, value] of [
+    ['個性', '仁'], ['戦法', '火'], ['陣形', '魚'], ['人名', '劉備'],
+    ['人名', '劉弘'], ['人名', '諸葛'], ['人名', '曹操'],
+  ]) {
+    assert.equal(matchesOfficer(row, [{ fields: categoryFields[category], value }]), true);
+  }
+  assert.equal(matchesOfficer(row, [{ fields: categoryFields.個性, value: '火矢' }]), false);
+  assert.equal(matchesOfficer(row, [
+    { fields: categoryFields.戦法, value: '不存在' },
+    { field: 'name', value: '劉' },
+  ]), true);
+});
+
+test('カテゴリ候補は対象項目から空欄を除いて重複なく集める', () => {
+  const rows = [
+    { name: '劉備', 個性1: '仁政', 個性5: '強運', 父親: '劉弘' },
+    { name: '関羽', 個性2: '仁政', 個性3: '', 父親: '劉弘' },
+  ];
+  assert.deepEqual(new Set(getCategoryOptions(rows, categoryFields.個性)), new Set(['仁政', '強運']));
+  assert.deepEqual(new Set(getCategoryOptions(rows, categoryFields.人名)), new Set(['劉備', '関羽', '劉弘']));
+});
+
+test('戦法候補を依存先ごとに分け、ダメージの降順とダメージなしの順にする', () => {
+  const details = {
+    戦法: {
+      天下無双: { '依存・効果': '武力, 敵1ダメージ20, 敵2士気-10' },
+      軍神: { '依存・効果': '武力, 敵1ダメージ15, 味0士気+25' },
+      火矢: { '依存・効果': '武力, 拠点, 敵0発火(6日)' },
+      酖毒: { '依存・効果': '知力, 拠点, 敵1ダメージ6, 敵0全状態異常(3日)' },
+      精錬策数: { '依存・効果': '知力, 敵0全能力-10(7日), 敵0ダメージ5' },
+      虚誘掩殺: { '依存・効果': '知力, 敵0混乱(7日), 敵0足止(6日)' },
+    },
+  };
+  const groups = getTacticGroups(['火矢', '軍神', '天下無双', '虛誘掩殺', '精錬策数', '酖毒', '未登録'], details);
+  assert.deepEqual(groups, [
+    { dependency: '武力', entries: [
+      { value: '天下無双', damage: 20 }, { value: '軍神', damage: 15 }, { value: '火矢', damage: null },
+    ] },
+    { dependency: '知力', entries: [
+      { value: '酖毒', damage: 6 }, { value: '精錬策数', damage: 5 }, { value: '虛誘掩殺', damage: null },
+    ] },
+    { dependency: '詳細情報なし', entries: [{ value: '未登録', damage: null }] },
+  ]);
 });
 
 test('読みは日本語の順に並び、元の配列は変更しない', () => {
@@ -124,7 +174,10 @@ test('詳細URLは詳細に表示しなくても検索対象に残る', () => {
 test('個性・戦法の表記違いを対応付け、未登録は明示する', () => {
   const details = {
     個性: { 諌止: { 説明: '個性の説明' }, 地理: { 説明: '地理の説明' } },
-    戦法: { 虚誘掩殺: { '戦法(条件)': '虚誘掩殺(賈詡)', '依存・効果': '戦法の効果' } },
+    戦法: {
+      虚誘掩殺: { '戦法(条件)': '虚誘掩殺(賈詡)', '依存・効果': '知力, 敵0混乱(7日), 敵0足止(6日)' },
+      軍神: { '戦法(条件)': '軍神(関羽)', '依存・効果': '武力, 敵1ダメージ15, 味0士気+25' },
+    },
     陣形: {},
   };
   assert.deepEqual(getReferenceInfo(details, '個性1', '諫止'), {
@@ -132,8 +185,9 @@ test('個性・戦法の表記違いを対応付け、未登録は明示する',
   });
   assert.equal(getReferenceInfo(details, '個性2', '地利').entries[0][1], '地理の説明');
   assert.deepEqual(getReferenceInfo(details, '戦法1', '虛誘掩殺'), {
-    title: '虚誘掩殺(賈詡)', entries: [['依存・効果', '戦法の効果']],
+    title: '虚誘掩殺(賈詡)', entries: [['依存・効果', '知力, 敵0混乱(7日), 敵0足止(6日)']],
   });
+  assert.equal(getReferenceInfo(details, '戦法1', '軍神').entries[0][1], '武力, 敵1ダメージ15, 味0士気+25');
   assert.equal(getReferenceInfo(details, '戦法2', '未登録').entries[0][1], '詳細情報は登録されていません。');
   assert.equal(getReferenceInfo(details, '個性3', ''), null);
   assert.equal(getReferenceInfo(details, '名前', '人物'), null);

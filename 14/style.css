@@ -28,6 +28,22 @@ input, select { min-width: 0; padding: 11px 12px; border: 1px solid #d5dad3; bor
 input:focus, select:focus, button:focus-visible { outline: 3px solid #9db9a2; outline-offset: 2px; }
 #all-fields { width: 100%; }
 .filter-heading { margin: 24px 0 10px; }
+.category-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.category-filter { position: relative; min-width: 0; }
+.category-filter label { display: block; margin-bottom: 6px; font-size: .85rem; font-weight: 700; }
+.category-filter input { width: 100%; }
+.category-options { position: absolute; z-index: 3; top: 100%; left: 0; right: 0; max-height: min(600px, 60vh); overflow-y: auto; margin: 4px 0 0; padding: 4px 0; border: 1px solid #b7c8bb; border-radius: 6px; background: #fff; box-shadow: 0 6px 18px #253d3526; list-style: none; }
+.category-options-detailed { width: min(420px, calc(100vw - 60px)); }
+.category-option-group { margin: 0; padding: 0; list-style: none; }
+.category-group-heading { position: sticky; z-index: 1; top: 0; padding: 9px 12px; border-left: 5px solid #718779; background: #edf2eb; color: #315d4c; font-size: .9rem; font-weight: 700; }
+[data-dependency="武力"] > .category-group-heading { border-color: #9c3d30; background: #f9ded8; color: #722b23; }
+[data-dependency="知力"] > .category-group-heading { border-color: #28668e; background: #dcecf7; color: #164e73; }
+[data-dependency="武力"] > .category-option-group { background: #fff9f7; }
+[data-dependency="知力"] > .category-option-group { background: #f7fbff; }
+.category-option { padding: 8px 12px; scroll-margin-top: 42px; cursor: pointer; overflow-wrap: anywhere; }
+.category-option:hover, .category-option[aria-selected="true"] { background: #e0e9df; }
+.category-option-name { display: block; }
+.category-option-description { display: block; margin-top: 3px; color: #53665b; font-size: .8rem; line-height: 1.4; }
 .filter-row { display: grid; grid-template-columns: minmax(120px, 220px) minmax(0, 1fr) auto; gap: 10px; margin-bottom: 10px; }
 .button { padding: 9px 13px; border: 1px solid transparent; border-radius: 6px; font-size: .85rem; font-weight: 700; }
 .button-outline { border-color: #b7c8bb; background: #fff; color: #315d4c; }
@@ -75,6 +91,10 @@ input:focus, select:focus, button:focus-visible { outline: 3px solid #9db9a2; ou
 .detail-tooltip-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; margin: 0; }
 .detail-tooltip-list dt { color: #65756a; font-weight: 700; }
 .detail-tooltip-list dd { margin: 0; }
+@media (max-width: 760px) {
+  .category-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .category-filter:nth-child(2) .category-options-detailed { right: 0; left: auto; }
+}
 @media (max-width: 520px) {
   .container { width: calc(100% - 28px); }
   .site-header { padding-top: 36px; }
