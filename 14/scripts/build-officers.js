@@ -20,6 +20,10 @@ function loadOrCreateKey(keyPath) {
   return key;
 }
 
+function removeDetailUrls(officers) {
+  return officers.map(({ detail_url, ...officer }) => officer);
+}
+
 if (require.main === module) {
   const root = path.resolve(__dirname, '../..');
   const source = path.join(root, 'tmp', '武将一覧 - 全武将.csv');
@@ -75,7 +79,7 @@ print(json.dumps({'officers': officers, 'details': {'個性': traits, '戦法': 
   const data = JSON.parse(execFileSync('python3', ['-c', parser, source], { maxBuffer: 64 * 1024 * 1024 }));
   const key = loadOrCreateKey(keyPath);
   for (const [filename, variable, value] of [
-    ['officers.encrypted.js', 'OFFICERS_ENCRYPTED', data.officers],
+    ['officers.encrypted.js', 'OFFICERS_ENCRYPTED', removeDetailUrls(data.officers)],
     ['details.encrypted.js', 'DETAILS_ENCRYPTED', data.details],
   ]) {
     const iv = randomBytes(12);
@@ -92,4 +96,4 @@ print(json.dumps({'officers': officers, 'details': {'個性': traits, '戦法': 
   }
 }
 
-module.exports = { loadOrCreateKey };
+module.exports = { loadOrCreateKey, removeDetailUrls };

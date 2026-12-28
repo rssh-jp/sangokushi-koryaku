@@ -152,11 +152,10 @@ test('武将ごとのURLから武将を特定し、不正なURLや同名は拒�
 });
 
 test('詳細は関連する項目をまとめ、追加項目も省略しない', () => {
-  const sections = getDetailSections(['name', '読み', '個性1', '個性5', '戦法1', 'detail_url', '追加項目']);
+  const sections = getDetailSections(['name', '読み', '個性1', '個性5', '戦法1', '追加項目']);
   const fields = sections.flatMap(section => section.entries.flatMap(([, keys]) => keys));
   assert.equal(fields.length, new Set(fields).size);
   assert.equal(fields.includes('name'), false);
-  assert.equal(fields.includes('detail_url'), false);
   assert.ok(['読み', '個性1', '個性5', '戦法1', '追加項目'].every(field => fields.includes(field)));
   assert.deepEqual(
     sections.find(section => section.title === '個性・方針').entries[0][1],
@@ -165,10 +164,11 @@ test('詳細は関連する項目をまとめ、追加項目も省略しない',
   assert.deepEqual(sections.at(-1).entries, [['追加項目', ['追加項目']]]);
 });
 
-test('詳細URLは詳細に表示しなくても検索対象に残る', () => {
-  const row = { ...officer, detail_url: 'https://example.test/officer/1' };
-  assert.equal(matchesOfficer(row, [{ field: 'detail_url', value: 'officer/1' }]), true);
-  assert.equal(matchesOfficer(row, [{ field: '', value: 'officer/1' }]), true);
+test('公開された武将データには詳細URLが含まれない', async () => {
+  require('./data/officers.encrypted.js');
+  const rows = await decryptOfficers(globalThis.OFFICERS_ENCRYPTED);
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every(row => !Object.hasOwn(row, 'detail_url')));
 });
 
 test('個性・戦法の表記違いを対応付け、未登録は明示する', () => {

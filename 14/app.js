@@ -122,7 +122,7 @@ function getDetailSections(fields) {
       ['説明', ['説明']],
     ] },
   ];
-  const covered = new Set(['name', 'detail_url', ...sections.flatMap(section => section.entries.flatMap(([, keys]) => keys))]);
+  const covered = new Set(['name', ...sections.flatMap(section => section.entries.flatMap(([, keys]) => keys))]);
   const extras = fields.filter(field => !covered.has(field));
   if (extras.length) {
     sections.push({ title: 'その他', wide: true, entries: extras.map(field => [field, [field]]) });
@@ -254,7 +254,7 @@ if (typeof document !== 'undefined') {
     }
 
     const fields = Object.keys(officers[0]);
-    const labels = { name: '名前', category: 'カテゴリ', detail_url: '詳細URL' };
+    const labels = { name: '名前', category: 'カテゴリ' };
     const labelFor = field => labels[field] || field;
     let sortState = {
       field: '読み',
