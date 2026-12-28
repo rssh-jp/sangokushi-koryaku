@@ -5,6 +5,7 @@ node_modules/
 dist/
 coverage/
 .cache/
+__pycache__/
 
 # Local configuration and operating system files
 .env
