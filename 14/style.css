@@ -11,6 +11,9 @@ button, input, select { font: inherit; }
 button { cursor: pointer; }
 .container { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
 .site-header { padding: 48px 0 78px; color: #fff; background: #203d35; }
+.back-link { display: inline-block; margin-bottom: 20px; color: #d3ded7; font-size: .85rem; text-underline-offset: 3px; }
+.back-link:hover { color: #fff; }
+.back-link:focus-visible { outline: 3px solid #9db9a2; outline-offset: 3px; }
 .site-header h1 { margin: 5px 0 8px; font-size: clamp(2rem, 5vw, 2.8rem); letter-spacing: .12em; }
 .site-header p:last-child { margin: 0; color: #d3ded7; }
 .eyebrow { margin: 0 0 6px; color: #8c997a; font-size: .73rem; font-weight: 700; letter-spacing: .14em; }
