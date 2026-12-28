@@ -277,8 +277,32 @@ if (typeof document !== 'undefined') {
       }, 120);
     }
 
-    function createDetailValue(officer, field) {
+    function createDetailValue(officer, field, isPerson) {
       const text = officer[field] || '';
+      if (isPerson && text) {
+        const link = document.createElement('a');
+        link.className = 'detail-person';
+        link.dataset.field = field;
+        link.textContent = text;
+        link.href = `#${new URLSearchParams({ officer: text })}`;
+        link.addEventListener('click', event => {
+          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          const state = history.state;
+          try {
+            history.pushState(state?.fromList
+              ? { ...state, detailDepth: (state.detailDepth || 1) + 1 }
+              : null, '', link.href);
+          } catch (error) {
+            console.error('武将詳細に移動できませんでした。', error);
+            detailError.textContent = '武将詳細に移動できませんでした。';
+            detailError.hidden = false;
+            return;
+          }
+          showRoute();
+        });
+        return link;
+      }
       const info = details && getReferenceInfo(details, field, text);
       const value = document.createElement(info ? 'button' : 'span');
       value.dataset.field = field;
@@ -356,7 +380,7 @@ if (typeof document !== 'undefined') {
           term.textContent = label;
           keys.forEach((field, index) => {
             if (index > 0) description.append(document.createTextNode(' / '));
-            description.append(createDetailValue(officer, field));
+            description.append(createDetailValue(officer, field, section.title === '人物関係'));
           });
           list.append(term, description);
         }
@@ -383,7 +407,7 @@ if (typeof document !== 'undefined') {
         const listState = captureListState(officer.name);
         try {
           history.replaceState({ listState }, '', location.href);
-          history.pushState({ listState, fromList: true }, '', name.href);
+          history.pushState({ listState, fromList: true, detailDepth: 1 }, '', name.href);
         } catch (error) {
           console.error('一覧の状態を保存できませんでした。', error);
           errorMessage.textContent = '一覧の状態を保存できませんでした。詳細ページを開けません。';
@@ -551,7 +575,7 @@ if (typeof document !== 'undefined') {
       if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
           && history.state?.fromList) {
         event.preventDefault();
-        history.back();
+        history.go(-(history.state.detailDepth || 1));
       }
     });
     detailPage.addEventListener('pointerdown', event => {

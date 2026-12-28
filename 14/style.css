@@ -65,6 +65,9 @@ input:focus, select:focus, button:focus-visible { outline: 3px solid #9db9a2; ou
 .detail-list { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 4px 10px; margin: 0; font-size: .82rem; line-height: 1.5; }
 .detail-list dt { color: #65756a; font-weight: 700; }
 .detail-list dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.detail-person { color: #315d4c; text-underline-offset: 3px; }
+.detail-person:hover { color: #1d4936; }
+.detail-person:focus-visible { outline: 3px solid #9db9a2; outline-offset: 2px; }
 .detail-term { display: inline; padding: 0; border: 0; background: transparent; color: #315d4c; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; }
 .detail-term:hover { color: #1d4936; }
 .detail-tooltip { position: fixed; z-index: 3; width: min(360px, calc(100vw - 24px)); max-height: min(60dvh, 430px); overflow: auto; padding: 14px; border: 1px solid #cbd9ce; border-radius: 8px; background: #fff; box-shadow: 0 8px 26px #16271e33; font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
