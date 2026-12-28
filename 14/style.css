@@ -40,6 +40,7 @@ input:focus, select:focus, button:focus-visible { outline: 3px solid #9db9a2; ou
 .table-container { overflow-x: auto; border: 1px solid #e4e6df; border-radius: 10px; background: #fff; }
 .officer-table { width: 100%; min-width: 900px; border-collapse: collapse; text-align: left; }
 .officer-table th, .officer-table td { padding: 12px 10px; border-bottom: 1px solid #e8ebe6; font-size: .85rem; }
+.officer-table thead { position: relative; z-index: 1; }
 .officer-table thead th { padding: 0; background: #edf2eb; white-space: nowrap; }
 .officer-table tbody tr:last-child th, .officer-table tbody tr:last-child td { border-bottom: 0; }
 .officer-table tbody tr:hover { background: #f7faf6; }

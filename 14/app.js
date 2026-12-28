@@ -125,6 +125,7 @@ if (typeof module !== 'undefined') {
 if (typeof document !== 'undefined') {
   const resultsList = document.getElementById('results-list');
   const tableContainer = document.getElementById('results-table-container');
+  const tableHeader = tableContainer.querySelector('thead');
   const resultCount = document.getElementById('result-count');
   const errorMessage = document.getElementById('error-message');
   const emptyMessage = document.getElementById('empty-message');
@@ -353,6 +354,18 @@ if (typeof document !== 'undefined') {
       return row;
     }
 
+    function positionTableHeader() {
+      if (tableContainer.hidden) {
+        tableHeader.style.transform = '';
+        return;
+      }
+      // 横スクロール用の親要素内で、見出しを画面上端に追従させる。
+      const bounds = tableContainer.getBoundingClientRect();
+      const maxOffset = bounds.height - 2 * tableContainer.clientTop - tableHeader.getBoundingClientRect().height;
+      const offset = Math.max(0, Math.min(-bounds.top - tableContainer.clientTop, maxOffset));
+      tableHeader.style.transform = `translateY(${offset}px)`;
+    }
+
     function render() {
       const conditions = [{ field: '', value: allFields.value }];
       for (const row of filters.children) {
@@ -379,8 +392,11 @@ if (typeof document !== 'undefined') {
       const fragment = document.createDocumentFragment();
       for (const officer of matches) fragment.append(createRow(officer));
       resultsList.replaceChildren(fragment);
+      positionTableHeader();
     }
 
+    window.addEventListener('scroll', positionTableHeader, { passive: true });
+    window.addEventListener('resize', positionTableHeader);
     for (const button of tableContainer.querySelectorAll('[data-sort]')) {
       button.addEventListener('click', () => {
         sortState = changeSort(sortState, button.dataset.sort);
