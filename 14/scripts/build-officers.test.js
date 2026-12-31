@@ -28,6 +28,14 @@ test('未確認の変更やID台帳の重複は拒否する', () => {
   assert.throws(() => assignStableOfficerIds([row, row], [entry]), /重複/);
 });
 
+test('武将の種類と固定IDの接頭辞が異なる場合は生成を拒否する', () => {
+  const row = { _id: 'bonus-1', name: '劉基', 生年: '1311' };
+  const fingerprint = officerFingerprint(row);
+  assert.equal(assignStableOfficerIds([row], [{ id: 'bonus-9', fingerprint }])[0]._id, 'bonus-9');
+  assert.throws(() => assignStableOfficerIds([row], [{ id: 'pk-9', fingerprint }]), /武将の種類/);
+  assert.throws(() => assignStableOfficerIds([row], [{ id: 'other-9', fingerprint }]), /武将の種類/);
+});
+
 test('公開済み武将データと固定ID台帳の対応が一致する', async () => {
   const { decryptOfficers } = require('../app.js');
   require('../data/officers.encrypted.js');

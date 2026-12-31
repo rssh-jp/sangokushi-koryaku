@@ -7,6 +7,7 @@ const {
   matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
   categoryFields, getCategoryOptions, getTacticGroups, getDetailSections, getReferenceInfo, decryptOfficers,
   getOfficerDisplayNames, parseOwnedOfficers, serializeOwnedOfficers, matchesOwnership,
+  getOfficerType, matchesOfficerType,
   encodeOwnershipCode, decodeOwnershipCode,
 } = require('./app.js');
 
@@ -40,8 +41,12 @@ test('保持状態コードは人数に応じて短い表現を選ぶ', () => {
   const ids = require('./data/officer-ids.json').map(entry => entry.id);
   const half = new Set(ids.filter((_, index) => index % 2 === 0));
   const all = new Set(ids);
+  const bitmapBound = ['pk-', 'bonus-'].reduce((length, prefix) => {
+    const max = Math.max(0, ...[...half].filter(id => id.startsWith(prefix)).map(id => Number(id.slice(prefix.length))));
+    return length + Math.ceil(Math.ceil(max / 8) * 4 / 3);
+  }, 17);
   assert.ok(encodeOwnershipCode(new Set([ids[0]])).length <= 25);
-  assert.ok(encodeOwnershipCode(half).length <= 200);
+  assert.ok(encodeOwnershipCode(half).length <= bitmapBound);
   assert.ok(encodeOwnershipCode(all).length <= 40);
   assert.deepEqual(decodeOwnershipCode(encodeOwnershipCode(half)), half);
   assert.deepEqual(decodeOwnershipCode(encodeOwnershipCode(all)), all);
@@ -75,6 +80,31 @@ test('保持状態の絞り込みは既存検索と組み合わせ、同名も�
   assert.equal(matchesOwnership(second, matching, 'unowned', owned), true);
   assert.equal(matchesOwnership(first, nonmatching, 'owned', owned), false);
   assert.equal(matchesOwnership(second, matching, 'all', owned), true);
+});
+
+test('武将の種類は同名でも固定IDで区別し、保持状態と文字列検索を組み合わせる', () => {
+  const pk = { _id: 'pk-1', name: '劉基' };
+  const bonus = { _id: 'bonus-1', name: '劉基' };
+  const owned = new Set(['bonus-1']);
+  const matches = (row, type, ownership, name) =>
+    matchesOfficerType(row, type) && matchesOwnership(row, [{ field: 'name', value: name }], ownership, owned);
+  assert.equal(matches(pk, 'all', 'all', '劉'), true);
+  assert.equal(matches(bonus, 'bonus', 'owned', '劉'), true);
+  assert.equal(matches(pk, 'bonus', 'all', '劉'), false);
+  assert.equal(matches(bonus, 'pk', 'all', '劉'), false);
+  assert.equal(matches(pk, 'pk', 'unowned', '劉'), true);
+  assert.equal(matches(bonus, 'bonus', 'unowned', '劉'), false);
+  assert.equal(matches(bonus, 'bonus', 'owned', '曹'), false);
+});
+
+test('武将の種類を判別できないIDはどちらにも分類しない', () => {
+  for (const id of [undefined, '', 'bonus-', 'pk-', 'other-1']) {
+    const row = { _id: id };
+    assert.equal(getOfficerType(row), null);
+    assert.equal(matchesOfficerType(row, 'all'), true);
+    assert.equal(matchesOfficerType(row, 'bonus'), false);
+    assert.equal(matchesOfficerType(row, 'pk'), false);
+  }
 });
 
 test('条件が空なら全武将に一致する', () => {
@@ -349,9 +379,14 @@ test('詳細画面では詳細項目に対応する一覧項目をその他に�
 test('公開データは両CSVの武将を統合し、重複見出しを除外して詳細URLを含めない', async () => {
   require('./data/officers.encrypted.js');
   const rows = await decryptOfficers(globalThis.OFFICERS_ENCRYPTED);
-  assert.equal(rows.length, 1073);
-  assert.equal(rows.filter(row => row._id.startsWith('pk-')).length, 1000);
-  assert.equal(rows.filter(row => row._id.startsWith('bonus-')).length, 73);
+  assert.equal(rows.length, 1133);
+  assert.equal(rows.filter(row => matchesOfficerType(row, 'pk')).length, 1000);
+  assert.equal(rows.filter(row => matchesOfficerType(row, 'bonus')).length, 133);
+  assert.equal(rows.filter(row => row.category === 'コラボ武将').length, 45);
+  assert.equal(rows.filter(row => row.category === 'おまけ武将（PK）').length, 15);
+  const collaborationNamesakes = rows.filter(row => row.category === 'コラボ武将' && row.name === 'ラインハルト');
+  assert.equal(collaborationNamesakes.length, 2);
+  assert.notEqual(collaborationNamesakes[0]._id, collaborationNamesakes[1]._id);
   assert.equal(new Set(rows.map(row => row._id)).size, rows.length);
   assert.equal(rows.filter(row => row.name === '名前').length, 0);
   assert.equal(rows.filter(row => row.name === '劉基').length, 2);

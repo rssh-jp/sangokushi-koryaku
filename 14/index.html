@@ -32,6 +32,13 @@
       </div>
       <label class="field-label" for="all-fields">すべての項目から検索</label>
       <input id="all-fields" type="search" placeholder="名前、個性、戦法などを入力" autocomplete="off">
+      <label class="field-label" for="officer-type-filter">武将の種類</label>
+      <select id="officer-type-filter">
+        <option value="all">全員</option>
+        <option value="bonus">おまけ武将のみ</option>
+        <option value="pk">おまけ以外のみ</option>
+      </select>
+      <p id="officer-type-status" class="ownership-status" role="alert" hidden></p>
       <label class="field-label" for="ownership-filter">保持状態</label>
       <select id="ownership-filter">
         <option value="all">全員</option>

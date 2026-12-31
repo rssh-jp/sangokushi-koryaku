@@ -51,6 +51,11 @@ function assignStableOfficerIds(officers, registry) {
     if (!id) {
       throw new Error(`武将IDの対応を確認してください: ${officer.name} (${officer._id}), fingerprint: ${fingerprint}`);
     }
+    const sourceType = /^(pk|bonus)-.+$/.exec(officer._id)?.[1];
+    const idType = /^(pk|bonus)-.+$/.exec(id)?.[1];
+    if (!sourceType || sourceType !== idType) {
+      throw new Error(`武将の種類と固定IDの対応を確認してください: ${officer.name} (${officer._id}, ${id})`);
+    }
     if (assigned.has(id)) throw new Error(`同一の武将データが重複しています: ${officer.name}`);
     assigned.add(id);
     return { ...officer, _id: id };

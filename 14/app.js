@@ -378,6 +378,14 @@ function matchesOwnership(officer, conditions, filter, ownedOfficers) {
     && matchesOfficer(officer, conditions);
 }
 
+function getOfficerType(officer) {
+  return typeof officer._id === 'string' ? /^(pk|bonus)-.+$/.exec(officer._id)?.[1] ?? null : null;
+}
+
+function matchesOfficerType(officer, filter) {
+  return filter === 'all' || getOfficerType(officer) === filter;
+}
+
 function getDetailSections(fields) {
   const detailTraitFields = getNumberedFields(fields, '個性', 5);
   const detailTacticFields = getNumberedFields(fields, '戦法', 5);
@@ -486,6 +494,7 @@ if (typeof module !== 'undefined') {
     matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
     categoryFields, getCategoryOptions, getTacticGroups, getDetailSections, getReferenceInfo, decryptOfficers,
     getOfficerDisplayNames, getNumberedFields, parseOwnedOfficers, serializeOwnedOfficers, matchesOwnership,
+    getOfficerType, matchesOfficerType,
     encodeOwnershipCode, decodeOwnershipCode,
   };
 }
@@ -508,6 +517,8 @@ if (typeof document !== 'undefined') {
   const categoryFilters = document.getElementById('category-filters');
   const detailContent = document.getElementById('detail-content');
   const tooltip = document.getElementById('detail-tooltip');
+  const officerTypeFilter = document.getElementById('officer-type-filter');
+  const officerTypeStatus = document.getElementById('officer-type-status');
   const ownershipFilter = document.getElementById('ownership-filter');
   const ownershipStatus = document.getElementById('ownership-status');
   const ownershipCode = document.getElementById('ownership-code');
@@ -565,6 +576,13 @@ if (typeof document !== 'undefined') {
     const knownIds = new Set(officers.map(officer => officer._id));
     const validOfficerIds = knownIds.size === officers.length
       && officers.every(officer => typeof officer._id === 'string' && officer._id);
+    const validOfficerTypes = officers.every(officer => getOfficerType(officer) !== null);
+    if (!validOfficerTypes) {
+      console.error('武将の種類を判別できない固定IDがあります。');
+      officerTypeFilter.disabled = true;
+      officerTypeStatus.textContent = '武将の種類を判別できないデータがあるため、種類の絞り込みを利用できません。';
+      officerTypeStatus.hidden = false;
+    }
     let ownedOfficers = new Set();
     let ownershipReady = false;
     let ownershipReadable = false;
@@ -1065,7 +1083,8 @@ if (typeof document !== 'undefined') {
         });
       }
       const matches = sortState.officers
-        .filter(officer => matchesOwnership(officer, conditions, ownershipFilter.value, ownedOfficers));
+        .filter(officer => matchesOfficerType(officer, officerTypeFilter.value)
+          && matchesOwnership(officer, conditions, ownershipFilter.value, ownedOfficers));
       resultCount.textContent = `${matches.length.toLocaleString('ja-JP')}人`;
       emptyMessage.hidden = matches.length > 0;
       tableContainer.hidden = matches.length === 0;
@@ -1089,6 +1108,7 @@ if (typeof document !== 'undefined') {
     function captureListState(selectedId) {
       return {
         allFields: allFields.value,
+        officerTypeFilter: officerTypeFilter.value,
         ownershipFilter: ownershipFilter.value,
         categories: Object.fromEntries([...categoryFilters.querySelectorAll('input')]
           .map(input => [input.dataset.category, input.value])),
@@ -1108,6 +1128,7 @@ if (typeof document !== 'undefined') {
     function restoreListState(state) {
       const sortFields = [...tableContainer.querySelectorAll('[data-sort]')].map(button => button.dataset.sort);
       if (!state || typeof state.allFields !== 'string' || !Array.isArray(state.filters)
+          || (state.officerTypeFilter !== undefined && !['all', 'bonus', 'pk'].includes(state.officerTypeFilter))
           || (state.ownershipFilter !== undefined && !['all', 'owned', 'unowned'].includes(state.ownershipFilter))
           || (state.categories !== undefined && (!state.categories || typeof state.categories !== 'object'
             || Object.keys(categoryFields).some(category => typeof state.categories[category] !== 'string')))
@@ -1121,6 +1142,7 @@ if (typeof document !== 'undefined') {
       const ordered = restoreOfficerOrder(officers, state.order);
       sortState = { field: state.field, direction: state.direction, officers: ordered };
       allFields.value = state.allFields;
+      officerTypeFilter.value = validOfficerTypes ? state.officerTypeFilter ?? 'all' : 'all';
       ownershipFilter.value = ownershipReadable ? state.ownershipFilter ?? 'all' : 'all';
       for (const input of categoryFilters.querySelectorAll('input')) {
         input.value = state.categories === undefined ? '' : state.categories[input.dataset.category];
@@ -1195,6 +1217,7 @@ if (typeof document !== 'undefined') {
     document.getElementById('add-filter').addEventListener('click', () => addFilter());
     document.getElementById('clear-search').addEventListener('click', () => {
       allFields.value = '';
+      officerTypeFilter.value = 'all';
       for (const input of categoryFilters.querySelectorAll('input')) input.value = '';
       filters.replaceChildren();
       addFilter();
@@ -1221,6 +1244,7 @@ if (typeof document !== 'undefined') {
       }
     });
     allFields.addEventListener('input', render);
+    officerTypeFilter.addEventListener('change', render);
     ownershipFilter.addEventListener('change', render);
     ownershipExport.addEventListener('click', async () => {
       if (!ownershipReadable) {
