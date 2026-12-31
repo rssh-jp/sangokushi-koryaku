@@ -6,6 +6,7 @@ const { createCipheriv, randomBytes } = require('node:crypto');
 const {
   matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
   categoryFields, getCategoryOptions, getTacticGroups, getDetailSections, getReferenceInfo, decryptOfficers,
+  getOfficerDisplayNames,
 } = require('./app.js');
 
 const officer = { name: '劉備', '読み': 'リュウビ', '統率': '78', '個性1': '仁政', '説明': '' };
@@ -24,6 +25,30 @@ test('指定項目のみを部分一致で検索する', () => {
   assert.equal(matchesOfficer(officer, [{ field: '個性1', value: '仁' }]), true);
   assert.equal(matchesOfficer(officer, [{ field: 'name', value: '仁' }]), false);
   assert.equal(matchesOfficer(officer, [{ field: '統率', value: '7' }]), true);
+});
+
+test('全項目検索では内部レコードIDを検索対象にしない', () => {
+  assert.equal(matchesOfficer({ name: '劉備', _id: 'pk-123' }, [{ field: '', value: 'pk-123' }]), false);
+});
+
+test('全項目検索では文字化け列や不要な台詞列も検索対象にしない', () => {
+  assert.equal(matchesOfficer({
+    name: '尹大目',
+    'зµ±зОЗ': '4',
+    '兄者……張飛…… 誓いを果たせず……': '不要な台詞',
+  }, [{ field: '', value: '不要な台詞' }]), false);
+});
+
+test('全項目検索では詳細取得済みフラグとCE政策を検索対象にしない', () => {
+  assert.equal(matchesOfficer({
+    name: '劉備',
+    '詳細取得済': '1',
+    CE政策1: 'CE政策の値',
+  }, [{ field: '', value: 'CE政策の値' }]), false);
+  assert.equal(matchesOfficer({
+    name: '劉備',
+    '詳細取得済': '1',
+  }, [{ field: '', value: '詳細取得済' }]), false);
 });
 
 test('複数条件は空欄を除き、いずれかに一致すればよい', () => {
@@ -96,6 +121,14 @@ test('読みは日本語の順に並び、元の配列は変更しない', () =>
   assert.equal(rows[0]['読み'], 'リュウビ');
 });
 
+test('一覧の読み順には武将名の読みを使う', () => {
+  const rows = [
+    { name: '劉備', '一覧_読み': 'リュウビ', 読み: 'トク' },
+    { name: '関羽', '一覧_読み': 'カンウ', 読み: 'ウンチョウ' },
+  ];
+  assert.deepEqual(sortOfficers(rows, '読み', 'ascending').map(row => row.name), ['関羽', '劉備']);
+});
+
 test('能力値は数値として並べ、空欄は両方向で末尾にする', () => {
   const rows = [{ '統率': '9' }, { '統率': '' }, { '統率': '100' }, { '統率': '20' }];
   assert.deepEqual(sortOfficers(rows, '統率', 'descending').map(row => row['統率']), [
@@ -142,6 +175,15 @@ test('一覧に戻る際、同値の武将を含む並び順を復元する', ()
   assert.throws(() => restoreOfficerOrder(rows, ['ウ', 'ア', '不存在']));
 });
 
+test('同名の別人も内部IDで一覧の順序を復元できる', () => {
+  const rows = [
+    { name: '劉基', _id: 'pk-1' },
+    { name: '劉基', _id: 'bonus-1' },
+  ];
+  assert.deepEqual(restoreOfficerOrder(rows, ['bonus-1', 'pk-1']), [rows[1], rows[0]]);
+  assert.throws(() => restoreOfficerOrder(rows, ['劉基', '劉基']));
+});
+
 test('武将ごとのURLから武将を特定し、不正なURLや同名は拒否する', () => {
   const rows = [{ name: '関羽' }, { name: '曹操' }];
   assert.equal(findDetailOfficer(rows, '#officer=%E9%96%A2%E7%BE%BD'), rows[0]);
@@ -149,6 +191,28 @@ test('武将ごとのURLから武将を特定し、不正なURLや同名は拒�
   assert.throws(() => findDetailOfficer(rows, '#officer=不存在'));
   assert.throws(() => findDetailOfficer(rows, '#officer=関羽&officer=曹操'));
   assert.throws(() => findDetailOfficer([rows[0], rows[0]], '#officer=関羽'));
+});
+
+test('同名の別人はURLの内部IDで特定し、旧形式の名前だけのURLは拒否する', () => {
+  const rows = [
+    { name: '劉基', _id: 'pk-1' },
+    { name: '劉基', _id: 'bonus-1' },
+  ];
+  assert.equal(findDetailOfficer(rows, '#officer=%E5%8A%89%E5%9F%BA&id=bonus-1'), rows[1]);
+  assert.throws(() => findDetailOfficer(rows, '#officer=%E5%8A%89%E5%9F%BA'));
+  assert.throws(() => findDetailOfficer(rows, '#officer=%E5%8A%89%E5%9F%BA&id=missing'));
+});
+
+test('同名武将の表示名に生年やカテゴリを添えて区別する', () => {
+  const rows = [
+    { name: '劉基', _id: 'pk-1', 生年: '184' },
+    { name: '劉基', _id: 'bonus-1', 生年: '-', category: 'おまけ武将（CE）' },
+    { name: '関羽', _id: 'pk-2', 生年: '160' },
+  ];
+  const names = getOfficerDisplayNames(rows);
+  assert.equal(names.get('pk-1'), '劉基（184年生）');
+  assert.equal(names.get('bonus-1'), '劉基（おまけ武将（CE））');
+  assert.equal(names.get('pk-2'), '関羽');
 });
 
 test('詳細は関連する項目をまとめ、追加項目も省略しない', () => {
@@ -164,10 +228,67 @@ test('詳細は関連する項目をまとめ、追加項目も省略しない',
   assert.deepEqual(sections.at(-1).entries, [['追加項目', ['追加項目']]]);
 });
 
-test('公開された武将データには詳細URLが含まれない', async () => {
+test('CSVの一覧読みと字の読みを別項目として詳細に表示し、内部IDを除外する', () => {
+  const sections = getDetailSections(['name', '_id', '一覧_読み', '読み', '字']);
+  const entries = sections.flatMap(section => section.entries);
+  assert.deepEqual(entries.slice(0, 3), [
+    ['読み', ['一覧_読み']],
+    ['字', ['字']],
+    ['字の読み', ['読み']],
+  ]);
+  assert.equal(sections.some(section => section.entries.flat().includes('_id')), false);
+});
+
+test('番号付きデータを項目別にまとめ、文字化け列は詳細から除外する', () => {
+  const sections = getDetailSections([
+    'name', '個性6', '戦法8', 'CE政策1', 'CE政策2',
+    '親愛1', '親愛2', '親愛10', '嫌悪1', '被親愛1', '被嫌悪1',
+    '世代2_人物1', '世代2_番号', '世代1_人物2', '世代1_番号', 'зµ±зОЗ',
+    '兄者……張飛…… 誓いを果たせず……', '朱元璋(シュゲンショウ)',
+  ]);
+  const findEntry = (sectionName, label) => sections
+    .find(section => section.title === sectionName).entries.find(entry => entry[0] === label);
+  assert.deepEqual(findEntry('個性・方針', '個性')[1], ['個性1', '個性2', '個性3', '個性4', '個性5', '個性6']);
+  assert.equal(findEntry('個性・方針', 'CE政策'), undefined);
+  assert.deepEqual(findEntry('戦法・陣形', '戦法')[1], [
+    '戦法1', '戦法2', '戦法3', '戦法4', '戦法5', '戦法6', '戦法7', '戦法8',
+  ]);
+  const relationships = sections.find(section => section.title === '人物関係').entries;
+  assert.deepEqual(relationships.find(([label]) => label === '親愛武将')[1], ['親愛1', '親愛2', '親愛10']);
+  assert.deepEqual(relationships.find(([label]) => label === '嫌悪武将')[1], ['嫌悪1']);
+  assert.deepEqual(relationships.find(([label]) => label === '被親愛')[1], ['被親愛1']);
+  assert.deepEqual(relationships.find(([label]) => label === '被嫌悪')[1], ['被嫌悪1']);
+  assert.deepEqual(sections.find(section => section.title === '世代').entries, [
+    ['世代1', ['世代1_番号', '世代1_人物2']],
+    ['世代2', ['世代2_番号', '世代2_人物1']],
+  ]);
+  assert.equal(sections.flatMap(section => section.entries.flatMap(([, keys]) => keys)).includes('зµ±зОЗ'), false);
+  const visibleFields = sections.flatMap(section => section.entries.flatMap(([, keys]) => keys));
+  assert.equal(visibleFields.includes('兄者……張飛…… 誓いを果たせず……'), false);
+  assert.equal(visibleFields.includes('朱元璋(シュゲンショウ)'), false);
+});
+
+test('詳細画面では詳細項目に対応する一覧項目をその他に重複表示しない', () => {
+  const sections = getDetailSections([
+    'name', '性別', '一覧_性別', '統率', '一覧_統率',
+    '一覧_相性', '相性', '義理',
+  ]);
+  const abilityFields = sections.find(section => section.title === '能力').entries.flatMap(([, keys]) => keys);
+  const otherFields = sections.find(section => section.title === 'その他').entries.flatMap(([, keys]) => keys);
+
+  assert.ok(abilityFields.includes('統率'));
+  assert.deepEqual(otherFields, ['相性', '義理']);
+});
+
+test('公開データは両CSVの武将を統合し、重複見出しを除外して詳細URLを含めない', async () => {
   require('./data/officers.encrypted.js');
   const rows = await decryptOfficers(globalThis.OFFICERS_ENCRYPTED);
-  assert.ok(rows.length > 0);
+  assert.equal(rows.length, 1073);
+  assert.equal(rows.filter(row => row._id.startsWith('pk-')).length, 1000);
+  assert.equal(rows.filter(row => row._id.startsWith('bonus-')).length, 73);
+  assert.equal(new Set(rows.map(row => row._id)).size, rows.length);
+  assert.equal(rows.filter(row => row.name === '名前').length, 0);
+  assert.equal(rows.filter(row => row.name === '劉基').length, 2);
   assert.ok(rows.every(row => !Object.hasOwn(row, 'detail_url')));
 });
 
@@ -190,6 +311,7 @@ test('個性・戦法の表記違いを対応付け、未登録は明示する',
   assert.equal(getReferenceInfo(details, '戦法1', '軍神').entries[0][1], '武力, 敵1ダメージ15, 味0士気+25');
   assert.equal(getReferenceInfo(details, '戦法2', '未登録').entries[0][1], '詳細情報は登録されていません。');
   assert.equal(getReferenceInfo(details, '個性3', ''), null);
+  assert.equal(getReferenceInfo(details, '個性6', '諌止').title, '諌止');
   assert.equal(getReferenceInfo(details, '名前', '人物'), null);
 });
 

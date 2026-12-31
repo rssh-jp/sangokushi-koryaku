@@ -7,6 +7,10 @@ coverage/
 .cache/
 __pycache__/
 
+# Local tools and working documents
+14/tools/
+/14/docs/prd/2026-12-29-ダウンロードデータのCSV出力.md
+
 # Local configuration and operating system files
 .env
 .env.*

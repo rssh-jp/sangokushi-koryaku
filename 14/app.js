@@ -7,7 +7,8 @@ function matchesOfficer(officer, conditions) {
 
   return active.length === 0 || active.some(({ field, fields, value }) => {
     if (field === '') {
-      return Object.values(officer).some(item => String(item).includes(value));
+      return Object.entries(officer)
+        .some(([key, item]) => key !== '_id' && !isHiddenField(key) && String(item).includes(value));
     }
     if (fields) {
       return fields.some(key => String(officer[key] ?? '').includes(value));
@@ -26,6 +27,32 @@ const relationshipEntries = [
   ['義兄弟', numbered('義兄弟', 2)], ['親愛武将', numbered('親愛武将', 8)],
   ['嫌悪武将', numbered('嫌悪武将', 7)],
 ];
+const relationshipFieldGroups = [
+  ['父親', ['父親']], ['母親', ['母親']], ['子供', ['子供']],
+  ['配偶者', ['配偶者']], ['義兄弟', ['義兄弟']],
+  ['兄弟姉妹', ['兄弟', '兄妹', '姉弟', '姉妹']], ['血縁', ['血縁']],
+  ['親愛武将', ['親愛武将', '親愛']], ['嫌悪武将', ['嫌悪武将', '嫌悪']],
+  ['被親愛', ['被親愛']], ['被嫌悪', ['被嫌悪']],
+];
+const hiddenFields = new Set([
+  'зµ±зОЗ', 'ж≠¶еКЫ', 'зЯ•еКЫ', 'жФњж≤ї', 'й≠ЕеКЫ', 'дЄїзЊ©', 'жФњз≠Ц',
+  '詳細取得済',
+  '兄者……張飛…… 誓いを果たせず……',
+  '曹操が覇道…… 未だ敷けておらぬというに……',
+  'この世に 未練が無いといったら…… 嘘になるであろうな……',
+  '我が子らに、天下の眺めを 見せてやれなんだか……',
+  '孫家の天下は 次へ託すとしよう……',
+  'くそ……っ……動いてくれ…… 俺の体…… なぜ……言うことを聞かん……',
+  '兄者……兄貴…… 誓い、破っちまうな……',
+  'どうか……私の代わりに…… 大義を果たしてくだされ……',
+  '仁の世を…… この目に映せず逝くとは…… 許してくれ、皆よ……',
+  'ふん、俺も終わりか……',
+  '朱元璋(シュゲンショウ)', '常遇春(ジョウグウシュン)', '徐達(ジョタツ)',
+  '宋江(ソウコウ)', '武松(ブショウ)', '劉基(リュウキ)',
+]);
+function isHiddenField(field) {
+  return hiddenFields.has(field) || /^CE政策\d+$/.test(field);
+}
 const categoryFields = {
   個性: traitFields,
   戦法: tacticFields,
@@ -38,12 +65,88 @@ const referenceAliases = {
   戦法: { 虛誘掩殺: '虚誘掩殺' },
 };
 const textCollator = new Intl.Collator('ja');
+const officerIdentity = officer => officer._id || officer.name;
+
+function getNumberedFields(fields, prefix, minimum = 0) {
+  const expression = new RegExp(`^${prefix}(\\d+)$`);
+  const maximum = fields.reduce((count, field) => Math.max(count, Number(expression.exec(field)?.[1] || 0)), minimum);
+  return numbered(prefix, maximum);
+}
+
+function getRelationshipFieldKeys(fields) {
+  const prefixes = relationshipFieldGroups.flatMap(([, bases]) => bases);
+  return fields.filter(field => prefixes.some(prefix => field === prefix || new RegExp(`^${prefix}\\d+$`).test(field)));
+}
+
+function getRelationshipEntries(fields) {
+  return relationshipFieldGroups
+    .map(([label, prefixes]) => {
+      const keys = fields
+        .filter(field => prefixes.some(prefix => field === prefix || new RegExp(`^${prefix}\\d+$`).test(field)))
+        .sort((left, right) => {
+          const number = field => Number(field.match(/\d+$/)?.[0] || 0);
+          return number(left) - number(right) || textCollator.compare(left, right);
+        });
+      return [label, keys];
+    })
+    .filter(([, keys]) => keys.length > 0);
+}
+
+function getGenerationEntries(fields) {
+  const generations = new Map();
+  for (const field of fields) {
+    const match = /^(世代\d+)_(番号|人物\d+)$/.exec(field);
+    if (!match) continue;
+    if (!generations.has(match[1])) generations.set(match[1], []);
+    generations.get(match[1]).push(field);
+  }
+  return [...generations]
+    .sort(([left], [right]) => Number(left.match(/\d+/)[0]) - Number(right.match(/\d+/)[0]))
+    .map(([label, keys]) => [
+      label,
+      keys.sort((left, right) => {
+        const order = field => field.endsWith('_番号') ? 0 : Number(field.match(/人物(\d+)$/)?.[1] || 0);
+        return order(left) - order(right);
+      }),
+    ]);
+}
+
+function getOfficerDisplayNames(officers) {
+  const grouped = new Map();
+  for (const officer of officers) {
+    if (!grouped.has(officer.name)) grouped.set(officer.name, []);
+    grouped.get(officer.name).push(officer);
+  }
+
+  const names = new Map();
+  for (const [name, group] of grouped) {
+    if (group.length === 1) {
+      names.set(officerIdentity(group[0]), name);
+      continue;
+    }
+
+    const suffixes = group.map(officer => {
+      if (officer.category) return officer.category;
+      if (officer['生年'] && officer['生年'] !== '-') return `${officer['生年']}年生`;
+      if (officer['登場'] && officer['登場'] !== '-') return `${officer['登場']}年登場`;
+      return officer._id;
+    });
+    const distinctSuffixes = suffixes.every(Boolean) && new Set(suffixes).size === group.length;
+    group.forEach((officer, index) => {
+      const suffix = distinctSuffixes
+        ? suffixes[index]
+        : `${suffixes[index] || '人物'}・${officer._id}`;
+      names.set(officerIdentity(officer), `${name}（${suffix}）`);
+    });
+  }
+  return names;
+}
 
 function getCategoryOptions(officers, fields) {
   const values = new Set();
   for (const officer of officers) {
     for (const field of fields) {
-      if (officer[field]) values.add(officer[field]);
+      if (officer[field] && officer[field] !== '-') values.add(officer[field]);
     }
   }
   return [...values].sort(textCollator.compare);
@@ -51,8 +154,8 @@ function getCategoryOptions(officers, fields) {
 
 function sortOfficers(officers, field, direction) {
   const valuesFor = officer => field === '個性'
-    ? traitFields.map(key => officer[key] || '').filter(Boolean)
-    : [officer[field] || ''];
+    ? getNumberedFields(Object.keys(officer), '個性').map(key => officer[key] || '').filter(Boolean)
+    : [field === '読み' ? officer['一覧_読み'] || officer[field] || '' : officer[field] || ''];
 
   return [...officers].sort((left, right) => {
     const a = valuesFor(left);
@@ -82,22 +185,28 @@ function changeSort(state, field) {
   return { field, direction, officers: sortOfficers(state.officers, field, direction) };
 }
 
-function restoreOfficerOrder(officers, names) {
-  const byName = new Map(officers.map(officer => [officer.name, officer]));
-  if (!Array.isArray(names) || names.length !== officers.length || byName.size !== officers.length
-      || new Set(names).size !== names.length || names.some(name => !byName.has(name))) {
+function restoreOfficerOrder(officers, identities) {
+  const byIdentity = new Map(officers.map(officer => [officerIdentity(officer), officer]));
+  if (!Array.isArray(identities) || identities.length !== officers.length || byIdentity.size !== officers.length
+      || new Set(identities).size !== identities.length || identities.some(id => !byIdentity.has(id))) {
     throw new Error('一覧の並び順が現在の武将データと一致しません。');
   }
-  return names.map(name => byName.get(name));
+  return identities.map(id => byIdentity.get(id));
 }
 
 function findDetailOfficer(officers, hash) {
   const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
   const entries = [...params.entries()];
-  if (entries.length !== 1 || entries[0][0] !== 'officer' || !entries[0][1]) {
+  const names = params.getAll('officer');
+  const ids = params.getAll('id');
+  if ((entries.length !== 1 && entries.length !== 2) || names.length !== 1 || !names[0]
+      || ids.length > 1 || (entries.length === 2 && (!ids.length || new Set(entries.map(([key]) => key)).size !== 2))
+      || entries.some(([key]) => key !== 'officer' && key !== 'id')) {
     throw new Error('武将の指定がありません。');
   }
-  const matches = officers.filter(officer => officer.name === entries[0][1]);
+  const matches = ids.length
+    ? officers.filter(officer => officer.name === names[0] && officer._id === ids[0])
+    : officers.filter(officer => officer.name === names[0]);
   if (matches.length !== 1) {
     throw new Error(matches.length ? '同名の武将を特定できません。' : '指定された武将が見つかりません。');
   }
@@ -105,25 +214,41 @@ function findDetailOfficer(officers, hash) {
 }
 
 function getDetailSections(fields) {
+  const detailTraitFields = getNumberedFields(fields, '個性', 5);
+  const detailTacticFields = getNumberedFields(fields, '戦法', 5);
+  const detailFormationFields = getNumberedFields(fields, '陣形', 5);
+  const relationEntries = getRelationshipEntries(fields);
+  const generationEntries = getGenerationEntries(fields);
+  const readingEntries = fields.includes('一覧_読み')
+    ? [['読み', ['一覧_読み']],
+      ...(fields.includes('字') ? [['字', ['字']]] : []),
+      ...(fields.includes('読み') ? [['字の読み', ['読み']]] : [])]
+    : [['読み', ['読み']],
+      ...(fields.includes('字') ? [['字', ['字']]] : [])];
   const sections = [
     { title: '基本情報', entries: [
-      ['読み', ['読み']], ['カテゴリ', ['category']], ['性別', ['性別']],
+      ...readingEntries, ['カテゴリ', ['category']], ['性別', ['性別']],
       ['生年', ['生年']], ['没年', ['没年']], ['寿命', ['寿命']],
     ] },
     { title: '能力', entries: statFields.map(field => [field, [field]]) },
     { title: '個性・方針', entries: [
-      ['個性', traitFields], ['主義', ['主義']], ['政策', ['政策']],
+      ['個性', detailTraitFields], ['主義', ['主義']], ['政策', ['政策']],
     ] },
     { title: '戦法・陣形', entries: [
-      ['戦法', tacticFields], ['陣形', formationFields],
+      ['戦法', detailTacticFields], ['陣形', detailFormationFields],
     ] },
-    { title: '人物関係', wide: true, entries: relationshipEntries },
+    ...(relationEntries.length ? [{ title: '人物関係', wide: true, entries: relationEntries }] : []),
+    ...(generationEntries.length ? [{ title: '世代', wide: true, entries: generationEntries }] : []),
     { title: '説明', wide: true, entries: [
       ['説明', ['説明']],
     ] },
   ];
   const covered = new Set(['name', ...sections.flatMap(section => section.entries.flatMap(([, keys]) => keys))]);
-  const extras = fields.filter(field => !covered.has(field));
+  const extras = fields.filter(field => {
+    const detailField = field.startsWith('一覧_') ? field.slice('一覧_'.length) : null;
+    return !covered.has(field) && field !== '_id' && !isHiddenField(field)
+      && !(detailField && fields.includes(detailField));
+  });
   if (extras.length) {
     sections.push({ title: 'その他', wide: true, entries: extras.map(field => [field, [field]]) });
   }
@@ -131,7 +256,7 @@ function getDetailSections(fields) {
 }
 
 function getReferenceInfo(details, field, value) {
-  const match = /^(個性|戦法|陣形)[1-5]$/.exec(field);
+  const match = /^(個性|戦法|陣形)\d+$/.exec(field);
   if (!match || !value) return null;
   const type = match[1];
   const name = referenceAliases[type]?.[value] || value;
@@ -195,6 +320,7 @@ if (typeof module !== 'undefined') {
   module.exports = {
     matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
     categoryFields, getCategoryOptions, getTacticGroups, getDetailSections, getReferenceInfo, decryptOfficers,
+    getOfficerDisplayNames, getNumberedFields,
   };
 }
 
@@ -253,7 +379,17 @@ if (typeof document !== 'undefined') {
       errorMessage.hidden = false;
     }
 
-    const fields = Object.keys(officers[0]);
+    const fields = Object.keys(officers[0])
+      .filter(field => field !== '_id' && !hiddenFields.has(field));
+    const categoryFieldsForData = {
+      ...categoryFields,
+      個性: getNumberedFields(fields, '個性', 5),
+      戦法: getNumberedFields(fields, '戦法', 5),
+      陣形: getNumberedFields(fields, '陣形', 5),
+      人名: [...new Set([...categoryFields.人名, ...getRelationshipFieldKeys(fields)])],
+    };
+    const traitFieldsForData = categoryFieldsForData.個性;
+    const displayNames = getOfficerDisplayNames(officers);
     const labels = { name: '名前', category: 'カテゴリ' };
     const labelFor = field => labels[field] || field;
     let sortState = {
@@ -330,13 +466,22 @@ if (typeof document !== 'undefined') {
     }
 
     function createDetailValue(officer, field, isPerson) {
-      const text = officer[field] || '';
+      const text = officer[field] === '-' ? '' : officer[field] || '';
       if (isPerson && text) {
+        const namedOfficers = officers.filter(candidate => candidate.name === text);
+        if (namedOfficers.length > 1) {
+          const value = document.createElement('span');
+          value.dataset.field = field;
+          value.textContent = text;
+          return value;
+        }
         const link = document.createElement('a');
         link.className = 'detail-person';
         link.dataset.field = field;
         link.textContent = text;
-        link.href = `#${new URLSearchParams({ officer: text })}`;
+        link.href = `#${new URLSearchParams(namedOfficers.length
+          ? { officer: text, id: officerIdentity(namedOfficers[0]) }
+          : { officer: text })}`;
         link.addEventListener('click', event => {
           if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
@@ -563,7 +708,8 @@ if (typeof document !== 'undefined') {
     }
 
     function showDetails(officer) {
-      detailTitle.textContent = officer.name || '—';
+      const displayName = displayNames.get(officerIdentity(officer)) || officer.name || '—';
+      detailTitle.textContent = displayName;
       detailTitle.dataset.field = 'name';
       const fragment = document.createDocumentFragment();
       for (const section of getDetailSections(fields)) {
@@ -573,21 +719,34 @@ if (typeof document !== 'undefined') {
         heading.textContent = section.title;
         const list = document.createElement('dl');
         list.className = 'detail-list';
+        if (section.title === '人物関係') list.classList.add('detail-list-relations');
         for (const [label, keys] of section.entries) {
           const term = document.createElement('dt');
           const description = document.createElement('dd');
           term.textContent = label;
-          keys.forEach((field, index) => {
+          const groupedValues = keys.length > 1 || section.title === '人物関係' || section.title === '世代';
+          const shownKeys = groupedValues
+            ? keys.filter(field => officer[field] && officer[field] !== '-')
+            : keys;
+          shownKeys.forEach((field, index) => {
             if (index > 0) description.append(document.createTextNode(' / '));
             description.append(createDetailValue(officer, field, section.title === '人物関係'));
           });
-          list.append(term, description);
+          if (groupedValues && shownKeys.length === 0) description.textContent = '—';
+          if (section.title === '人物関係') {
+            const row = document.createElement('div');
+            row.className = 'detail-list-row';
+            row.append(term, description);
+            list.append(row);
+          } else {
+            list.append(term, description);
+          }
         }
         panel.append(heading, list);
         fragment.append(panel);
       }
       detailContent.replaceChildren(fragment);
-      document.title = `${officer.name} | 三國志14`;
+      document.title = `${displayName} | 三國志14`;
     }
 
     function createRow(officer) {
@@ -597,13 +756,17 @@ if (typeof document !== 'undefined') {
       const name = document.createElement('a');
       name.className = 'officer-link';
       name.dataset.officerName = officer.name;
-      name.textContent = officer.name;
-      name.setAttribute('aria-label', `${officer.name}の詳細`);
-      name.href = `#${new URLSearchParams({ officer: officer.name })}`;
+      name.dataset.officerId = officerIdentity(officer);
+      const displayName = displayNames.get(officerIdentity(officer)) || officer.name;
+      name.textContent = displayName;
+      name.setAttribute('aria-label', `${displayName}の詳細`);
+      name.href = `#${new URLSearchParams(officer._id
+        ? { officer: officer.name, id: officer._id }
+        : { officer: officer.name })}`;
       name.addEventListener('click', event => {
         if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        const listState = captureListState(officer.name);
+        const listState = captureListState(officerIdentity(officer));
         try {
           history.replaceState({ listState }, '', location.href);
           history.pushState({ listState, fromList: true, detailDepth: 1 }, '', name.href);
@@ -619,9 +782,9 @@ if (typeof document !== 'undefined') {
       row.append(nameCell);
 
       const values = [
-        officer['読み'] || '—',
+        officer['一覧_読み'] || officer['読み'] || '—',
         ...statFields.map(field => officer[field] || '—'),
-        traitFields.map(field => officer[field]).filter(Boolean).join(' / ') || '—',
+        traitFieldsForData.map(field => officer[field]).filter(value => value && value !== '-').join(' / ') || '—',
       ];
       for (const value of values) {
         const cell = document.createElement('td');
@@ -646,7 +809,7 @@ if (typeof document !== 'undefined') {
     function render() {
       const conditions = [{ field: '', value: allFields.value }];
       for (const input of categoryFilters.querySelectorAll('input')) {
-        conditions.push({ fields: categoryFields[input.dataset.category], value: input.value });
+        conditions.push({ fields: categoryFieldsForData[input.dataset.category], value: input.value });
       }
       for (const row of filters.children) {
         conditions.push({
@@ -675,7 +838,7 @@ if (typeof document !== 'undefined') {
       positionTableHeader();
     }
 
-    function captureListState(selectedName) {
+    function captureListState(selectedId) {
       return {
         allFields: allFields.value,
         categories: Object.fromEntries([...categoryFilters.querySelectorAll('input')]
@@ -686,8 +849,8 @@ if (typeof document !== 'undefined') {
         })),
         field: sortState.field,
         direction: sortState.direction,
-        order: sortState.officers.map(officer => officer.name),
-        selectedName,
+        order: sortState.officers.map(officerIdentity),
+        selectedId,
         scrollY: window.scrollY,
         scrollLeft: tableContainer.scrollLeft,
       };
@@ -700,7 +863,7 @@ if (typeof document !== 'undefined') {
             || Object.keys(categoryFields).some(category => typeof state.categories[category] !== 'string')))
           || state.filters.some(condition => !condition || !fields.includes(condition.field) || typeof condition.value !== 'string')
           || !sortFields.includes(state.field) || !['ascending', 'descending'].includes(state.direction)
-          || typeof state.selectedName !== 'string'
+          || typeof state.selectedId !== 'string'
           || !Number.isFinite(state.scrollY) || state.scrollY < 0
           || !Number.isFinite(state.scrollLeft) || state.scrollLeft < 0) {
         throw new Error('一覧の状態が不正です。');
@@ -718,7 +881,7 @@ if (typeof document !== 'undefined') {
         tableContainer.scrollLeft = state.scrollLeft;
         window.scrollTo(0, state.scrollY);
         const selected = [...resultsList.querySelectorAll('.officer-link')]
-          .find(link => link.dataset.officerName === state.selectedName);
+          .find(link => link.dataset.officerId === state.selectedId);
         if (selected) selected.focus({ preventScroll: true });
         positionTableHeader();
       });
@@ -802,7 +965,8 @@ if (typeof document !== 'undefined') {
       }
     });
     allFields.addEventListener('input', render);
-    Object.entries(categoryFields).forEach(([category, keys], index) => addCategoryFilter(category, keys, index));
+    Object.entries(categoryFieldsForData)
+      .forEach(([category, keys], index) => addCategoryFilter(category, keys, index));
     addFilter();
     render();
     showRoute();

@@ -26,7 +26,9 @@ function removeDetailUrls(officers) {
 
 if (require.main === module) {
   const root = path.resolve(__dirname, '../..');
-  const source = path.join(root, 'tmp', '武将一覧 - 全武将.csv');
+  const pkSource = path.join(root, '14', 'tools', 'datadownloader', 'sangokushi14_pk_officers_full.csv');
+  const bonusSource = path.join(root, '14', 'tools', 'datadownloader', 'sangokushi14_bonus_officers_full.csv');
+  const referenceSource = path.join(root, 'tmp', '武将一覧 - 全武将.csv');
   const keyPath = path.join(root, 'tmp', 'officers-key.bin');
   const dataDir = path.join(root, '14', 'data');
   const parser = `
@@ -44,6 +46,30 @@ def read_csv(path, required=()):
         raise ValueError(f'CSV contains empty data or malformed rows: {path}')
     return rows
 
+def read_officers(path, source):
+    rows = read_csv(path, ['名前'])
+    result = []
+    for row_number, row in enumerate(rows, 1):
+        repeated_header = row.get('名前') == '名前' and all(
+            row.get(field) == value for field, value in [
+                ('一覧_読み', '読み'), ('一覧_統率', '統率'),
+                ('一覧_武力', '武力'), ('一覧_知力', '知力'),
+            ]
+        )
+        if repeated_header:
+            continue
+        name = row.pop('名前')
+        if not name:
+            raise ValueError(f'Officer name is empty: {path}:{row_number}')
+        if 'カテゴリ' in row:
+            row['category'] = row.pop('カテゴリ')
+        row['name'] = name
+        row['_id'] = f'{source}-{row_number}'
+        result.append(row)
+    if not result:
+        raise ValueError(f'Officer data is empty: {path}')
+    return result
+
 def index_by(rows, field):
     result = {}
     for row in rows:
@@ -53,8 +79,12 @@ def index_by(rows, field):
         result[key] = row
     return result
 
-officers = read_csv(sys.argv[1])
-directory = os.path.dirname(sys.argv[1])
+officers = read_officers(sys.argv[1], 'pk') + read_officers(sys.argv[2], 'bonus')
+all_fields = dict.fromkeys(key for row in officers for key in row)
+for row in officers:
+    for field in all_fields:
+        row.setdefault(field, '')
+directory = os.path.dirname(sys.argv[3])
 traits = index_by(read_csv(os.path.join(directory, '個性一覧.csv'), ['個性', '説明']), '個性')
 formations = index_by(read_csv(os.path.join(directory, '陣形一覧.csv'),
     ['陣形', '機動', '攻軍', '防御', '攻城', '破城', '弓', '一騎',
@@ -76,7 +106,10 @@ if not tactics:
 print(json.dumps({'officers': officers, 'details': {'個性': traits, '戦法': tactics, '陣形': formations}},
                  ensure_ascii=False, separators=(',', ':')))
 `;
-  const data = JSON.parse(execFileSync('python3', ['-c', parser, source], { maxBuffer: 64 * 1024 * 1024 }));
+  const data = JSON.parse(execFileSync(
+    'python3', ['-c', parser, pkSource, bonusSource, referenceSource],
+    { maxBuffer: 64 * 1024 * 1024 },
+  ));
   const key = loadOrCreateKey(keyPath);
   for (const [filename, variable, value] of [
     ['officers.encrypted.js', 'OFFICERS_ENCRYPTED', removeDetailUrls(data.officers)],
