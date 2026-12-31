@@ -32,6 +32,19 @@
       </div>
       <label class="field-label" for="all-fields">すべての項目から検索</label>
       <input id="all-fields" type="search" placeholder="名前、個性、戦法などを入力" autocomplete="off">
+      <label class="field-label" for="ownership-filter">保持状態</label>
+      <select id="ownership-filter">
+        <option value="all">全員</option>
+        <option value="owned">保持済みのみ</option>
+        <option value="unowned">未保持のみ</option>
+      </select>
+      <label class="field-label" for="ownership-code">保持状態コード</label>
+      <textarea id="ownership-code" rows="3" placeholder="コードを生成するか、ここに貼り付けてください" spellcheck="false"></textarea>
+      <div class="ownership-actions">
+        <button id="ownership-export" class="button button-outline" type="button">コードを生成・コピー</button>
+        <button id="ownership-import" class="button button-outline" type="button">コードを読み込む</button>
+      </div>
+      <p id="ownership-status" class="ownership-status" role="status" aria-live="polite"></p>
       <div class="filter-heading">
         <h3>カテゴリから検索</h3>
       </div>
@@ -58,6 +71,7 @@
         <table class="officer-table">
           <thead>
             <tr>
+              <th scope="col" class="ownership-heading">保持</th>
               <th scope="col" data-sort-column="name"><button type="button" class="sort-button" data-sort="name">名前 <span aria-hidden="true"></span></button></th>
               <th scope="col" data-sort-column="読み"><button type="button" class="sort-button" data-sort="読み">読み <span aria-hidden="true"></span></button></th>
               <th scope="col" data-sort-column="統率"><button type="button" class="sort-button" data-sort="統率">統率 <span aria-hidden="true"></span></button></th>

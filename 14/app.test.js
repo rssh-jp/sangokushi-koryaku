@@ -6,10 +6,76 @@ const { createCipheriv, randomBytes } = require('node:crypto');
 const {
   matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
   categoryFields, getCategoryOptions, getTacticGroups, getDetailSections, getReferenceInfo, decryptOfficers,
-  getOfficerDisplayNames,
+  getOfficerDisplayNames, parseOwnedOfficers, serializeOwnedOfficers, matchesOwnership,
+  encodeOwnershipCode, decodeOwnershipCode,
 } = require('./app.js');
 
 const officer = { name: '劉備', '読み': 'リュウビ', '統率': '78', '個性1': '仁政', '説明': '' };
+
+test('保持武将は固定IDで保存・復元し、未知のIDも保持する', () => {
+  const ids = new Set(['pk-1', 'bonus-1', 'unknown']);
+  assert.deepEqual(parseOwnedOfficers(serializeOwnedOfficers(ids)), ids);
+});
+
+test('不正な保持武将ファイルを拒否する', () => {
+  for (const data of ['invalid', '{}', '{"version":2,"officers":[]}',
+    '{"version":1,"officers":["pk-1","pk-1"]}', '{"version":1,"officers":[1]}']) {
+    assert.throws(() => parseOwnedOfficers(data));
+  }
+});
+
+test('保持状態コードは同名・未知の武将IDを欠落させず復元できる', () => {
+  for (const ids of [
+    new Set(), new Set(['pk-1']), new Set(['pk-931', 'bonus-73']),
+    new Set(['pk-1', 'pk-2', 'pk-3', 'pk-10', 'bonus-7', '未知のID', 'pk-01', 'pk-2147483648']),
+    new Set(['pk-1', 'pk-2147483647']),
+  ]) {
+    assert.deepEqual(decodeOwnershipCode(` ${encodeOwnershipCode(ids)} `), ids);
+  }
+  const legacy = new Set(['pk-1', 'unknown']);
+  assert.deepEqual(decodeOwnershipCode(serializeOwnedOfficers(legacy)), legacy);
+});
+
+test('保持状態コードは人数に応じて短い表現を選ぶ', () => {
+  const ids = require('./data/officer-ids.json').map(entry => entry.id);
+  const half = new Set(ids.filter((_, index) => index % 2 === 0));
+  const all = new Set(ids);
+  assert.ok(encodeOwnershipCode(new Set([ids[0]])).length <= 25);
+  assert.ok(encodeOwnershipCode(half).length <= 200);
+  assert.ok(encodeOwnershipCode(all).length <= 40);
+  assert.deepEqual(decodeOwnershipCode(encodeOwnershipCode(half)), half);
+  assert.deepEqual(decodeOwnershipCode(encodeOwnershipCode(all)), all);
+});
+
+test('様々な保持パターンをコードにして復元できる', () => {
+  const ids = require('./data/officer-ids.json').map(entry => entry.id);
+  for (let seed = 0; seed < 20; seed++) {
+    const selected = new Set(ids.filter((_, index) => ((index * 97 + seed * 31) % 101) < seed * 5));
+    assert.deepEqual(decodeOwnershipCode(encodeOwnershipCode(selected)), selected);
+  }
+});
+
+test('不正または途中で切れた保持状態コードを拒否する', () => {
+  const valid = encodeOwnershipCode(new Set(['pk-1']));
+  for (const code of ['', 'S14.2.d.d.', valid.slice(0, -1), `${valid.slice(0, -1)}!`,
+    'S14.1.d_.d..sTHOKg', 'S14.1.dgA.d..UFGh0Q', 'S14.1.rAQ.d..m0bNbA', 'S14.1.rAcGEPQ.d..x8xFsQ',
+    'S14.1.d.d.e30.2oeROQ', '{"version":1,"officers":[1]}']) {
+    assert.throws(() => decodeOwnershipCode(code));
+  }
+});
+
+test('保持状態の絞り込みは既存検索と組み合わせ、同名も別IDで区別する', () => {
+  const owned = new Set(['pk-1']);
+  const first = { _id: 'pk-1', name: '劉基', 生年: '184' };
+  const second = { _id: 'bonus-1', name: '劉基', 生年: '1311' };
+  const matching = [{ field: 'name', value: '劉基' }, { field: '生年', value: 'なし' }];
+  const nonmatching = [{ field: 'name', value: '関羽' }];
+  assert.equal(matchesOwnership(first, matching, 'owned', owned), true);
+  assert.equal(matchesOwnership(second, matching, 'owned', owned), false);
+  assert.equal(matchesOwnership(second, matching, 'unowned', owned), true);
+  assert.equal(matchesOwnership(first, nonmatching, 'owned', owned), false);
+  assert.equal(matchesOwnership(second, matching, 'all', owned), true);
+});
 
 test('条件が空なら全武将に一致する', () => {
   assert.equal(matchesOfficer(officer, [{ field: '', value: '  ' }]), true);

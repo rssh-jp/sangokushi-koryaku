@@ -7,7 +7,7 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; }
-button, input, select { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 .container { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
 .site-header { padding: 48px 0 78px; color: #fff; background: #203d35; }
@@ -24,9 +24,13 @@ h2, h3 { margin: 0; }
 h2 { font-size: 1.3rem; }
 h3 { font-size: .95rem; }
 .field-label { display: block; margin: 24px 0 8px; font-size: .88rem; font-weight: 700; }
-input, select { min-width: 0; padding: 11px 12px; border: 1px solid #d5dad3; border-radius: 6px; background: #fff; color: inherit; }
-input:focus, select:focus, button:focus-visible { outline: 3px solid #9db9a2; outline-offset: 2px; }
+input, select, textarea { min-width: 0; padding: 11px 12px; border: 1px solid #d5dad3; border-radius: 6px; background: #fff; color: inherit; }
+input:focus, select:focus, textarea:focus, button:focus-visible { outline: 3px solid #9db9a2; outline-offset: 2px; }
 #all-fields { width: 100%; }
+#ownership-code { display: block; width: 100%; resize: vertical; overflow-wrap: anywhere; }
+.ownership-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ownership-status { margin: 8px 0 0; color: #82572f; font-size: .85rem; }
+.ownership-status:empty { display: none; }
 .filter-heading { margin: 24px 0 10px; }
 .category-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .category-filter { position: relative; min-width: 0; }
@@ -58,6 +62,8 @@ input:focus, select:focus, button:focus-visible { outline: 3px solid #9db9a2; ou
 .officer-table th, .officer-table td { padding: 12px 10px; border-bottom: 1px solid #e8ebe6; font-size: .85rem; }
 .officer-table thead { position: relative; z-index: 1; }
 .officer-table thead th { padding: 0; background: #edf2eb; white-space: nowrap; }
+.officer-table thead .ownership-heading { padding: 12px 10px; color: #315d4c; }
+.ownership-checkbox { width: 18px; height: 18px; margin: 0; vertical-align: middle; cursor: pointer; }
 .officer-table tbody tr:last-child th, .officer-table tbody tr:last-child td { border-bottom: 0; }
 .officer-table tbody tr:hover { background: #f7faf6; }
 .officer-table tbody td:last-child { min-width: 220px; line-height: 1.6; }

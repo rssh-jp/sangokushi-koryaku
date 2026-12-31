@@ -1,7 +1,7 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
-const { createCipheriv, randomBytes } = require('node:crypto');
+const { createCipheriv, createHash, randomBytes } = require('node:crypto');
 const { readFileSync, writeFileSync } = require('node:fs');
 const path = require('node:path');
 
@@ -24,6 +24,39 @@ function removeDetailUrls(officers) {
   return officers.map(({ detail_url, ...officer }) => officer);
 }
 
+function officerFingerprint(officer) {
+  const entries = Object.entries(officer)
+    .filter(([key, value]) => key !== '_id' && key !== 'detail_url' && value !== '')
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  return createHash('sha256').update(JSON.stringify(entries)).digest('hex');
+}
+
+function assignStableOfficerIds(officers, registry) {
+  if (!Array.isArray(registry)) throw new Error('武将ID台帳の形式が不正です。');
+  const byFingerprint = new Map();
+  const ids = new Set();
+  for (const entry of registry) {
+    if (!entry || typeof entry.id !== 'string' || !entry.id
+        || typeof entry.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(entry.fingerprint)
+        || ids.has(entry.id) || byFingerprint.has(entry.fingerprint)) {
+      throw new Error('武将ID台帳に不正な値または重複があります。');
+    }
+    ids.add(entry.id);
+    byFingerprint.set(entry.fingerprint, entry.id);
+  }
+  const assigned = new Set();
+  return officers.map(officer => {
+    const fingerprint = officerFingerprint(officer);
+    const id = byFingerprint.get(fingerprint);
+    if (!id) {
+      throw new Error(`武将IDの対応を確認してください: ${officer.name} (${officer._id}), fingerprint: ${fingerprint}`);
+    }
+    if (assigned.has(id)) throw new Error(`同一の武将データが重複しています: ${officer.name}`);
+    assigned.add(id);
+    return { ...officer, _id: id };
+  });
+}
+
 if (require.main === module) {
   const root = path.resolve(__dirname, '../..');
   const pkSource = path.join(root, '14', 'tools', 'datadownloader', 'sangokushi14_pk_officers_full.csv');
@@ -31,6 +64,7 @@ if (require.main === module) {
   const referenceSource = path.join(root, 'tmp', '武将一覧 - 全武将.csv');
   const keyPath = path.join(root, 'tmp', 'officers-key.bin');
   const dataDir = path.join(root, '14', 'data');
+  const registryPath = path.join(dataDir, 'officer-ids.json');
   const parser = `
 import csv, json, os, re, sys
 
@@ -110,6 +144,7 @@ print(json.dumps({'officers': officers, 'details': {'個性': traits, '戦法': 
     'python3', ['-c', parser, pkSource, bonusSource, referenceSource],
     { maxBuffer: 64 * 1024 * 1024 },
   ));
+  data.officers = assignStableOfficerIds(data.officers, JSON.parse(readFileSync(registryPath, 'utf8')));
   const key = loadOrCreateKey(keyPath);
   for (const [filename, variable, value] of [
     ['officers.encrypted.js', 'OFFICERS_ENCRYPTED', removeDetailUrls(data.officers)],
@@ -129,4 +164,4 @@ print(json.dumps({'officers': officers, 'details': {'個性': traits, '戦法': 
   }
 }
 
-module.exports = { loadOrCreateKey, removeDetailUrls };
+module.exports = { loadOrCreateKey, removeDetailUrls, officerFingerprint, assignStableOfficerIds };

@@ -213,6 +213,171 @@ function findDetailOfficer(officers, hash) {
   return matches[0];
 }
 
+function parseOwnedOfficers(text) {
+  const data = JSON.parse(text);
+  if (!data || data.version !== 1 || !Array.isArray(data.officers)
+      || data.officers.some(id => typeof id !== 'string' || !id)
+      || new Set(data.officers).size !== data.officers.length) {
+    throw new Error('保持武将データの形式が不正です。');
+  }
+  return new Set(data.officers);
+}
+
+function serializeOwnedOfficers(ids) {
+  return JSON.stringify({ version: 1, officers: [...ids].sort() });
+}
+
+function bytesToCode(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function codeToBytes(code) {
+  if (!/^[A-Za-z0-9_-]*$/.test(code) || code.length % 4 === 1) {
+    throw new Error('保持状態コードの形式が不正です。');
+  }
+  const binary = atob(code.replace(/-/g, '+').replace(/_/g, '/'));
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  if (bytesToCode(bytes) !== code) throw new Error('保持状態コードの形式が不正です。');
+  return bytes;
+}
+
+function appendOwnershipNumber(bytes, number) {
+  do {
+    const byte = number % 128;
+    number = Math.floor(number / 128);
+    bytes.push(byte + (number ? 128 : 0));
+  } while (number);
+}
+
+function encodeOwnershipGroup(numbers) {
+  numbers.sort((left, right) => left - right);
+  const sparse = [];
+  let previous = 0;
+  for (const number of numbers) {
+    appendOwnershipNumber(sparse, number - previous);
+    previous = number;
+  }
+  const ranges = [];
+  previous = 0;
+  for (let index = 0; index < numbers.length;) {
+    const start = numbers[index];
+    let end = start;
+    while (index + 1 < numbers.length && numbers[index + 1] === end + 1) end = numbers[++index];
+    appendOwnershipNumber(ranges, start - previous);
+    appendOwnershipNumber(ranges, end - start + 1);
+    previous = end;
+    index++;
+  }
+  let mode = 'd';
+  let selected = sparse;
+  if (numbers.length <= 1000000 && ranges.length < selected.length) {
+    mode = 'r';
+    selected = ranges;
+  }
+  const bitmapSize = Math.ceil((numbers.at(-1) || 0) / 8);
+  if (bitmapSize < selected.length) {
+    const bitmap = new Uint8Array(bitmapSize);
+    for (const number of numbers) bitmap[Math.floor((number - 1) / 8)] |= 1 << ((number - 1) % 8);
+    return `b${bytesToCode(bitmap)}`;
+  }
+  return `${mode}${bytesToCode(selected)}`;
+}
+
+function decodeOwnershipGroup(code, prefix) {
+  const mode = code[0];
+  if (mode !== 'b' && mode !== 'd' && mode !== 'r') throw new Error('保持状態コードの形式が不正です。');
+  const bytes = codeToBytes(code.slice(1));
+  const ids = [];
+  if (mode === 'b') {
+    for (let index = 0; index < bytes.length; index++) {
+      for (let bit = 0; bit < 8; bit++) {
+        if (bytes[index] & (1 << bit)) ids.push(`${prefix}-${index * 8 + bit + 1}`);
+      }
+    }
+  } else {
+    const numbers = [];
+    let delta = 0;
+    let factor = 1;
+    for (const byte of bytes) {
+      delta += (byte & 127) * factor;
+      if (delta > 2147483647) throw new Error('保持状態コードの値が不正です。');
+      if (byte & 128) {
+        factor *= 128;
+        if (factor > 2147483648) throw new Error('保持状態コードの値が不正です。');
+      } else {
+        if (!delta) throw new Error('保持状態コードの値が不正です。');
+        numbers.push(delta);
+        delta = 0;
+        factor = 1;
+      }
+    }
+    if (factor !== 1) throw new Error('保持状態コードが途中で切れています。');
+    if (mode === 'r' && numbers.length % 2 !== 0) throw new Error('保持状態コードの形式が不正です。');
+    let previous = 0;
+    for (let index = 0; index < numbers.length; index += mode === 'r' ? 2 : 1) {
+      const start = previous + numbers[index];
+      const count = mode === 'r' ? numbers[index + 1] : 1;
+      const end = start + count - 1;
+      if (end > 2147483647 || (mode === 'r' && ids.length + count > 1000000)) {
+        throw new Error('保持状態コードの値が大きすぎます。');
+      }
+      for (let number = start; number <= end; number++) ids.push(`${prefix}-${number}`);
+      previous = end;
+    }
+  }
+  return ids;
+}
+
+function ownershipChecksum(text) {
+  let crc = 0xffffffff;
+  for (const character of text) {
+    crc ^= character.charCodeAt(0);
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  crc = (crc ^ 0xffffffff) >>> 0;
+  return bytesToCode([crc >>> 24, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255]);
+}
+
+function encodeOwnershipCode(ids) {
+  const groups = { pk: [], bonus: [] };
+  const other = [];
+  for (const id of ids) {
+    const match = /^(pk|bonus)-([1-9]\d*)$/.exec(id);
+    const number = match ? Number(match[2]) : 0;
+    if (match && number <= 2147483647) groups[match[1]].push(number);
+    else other.push(id);
+  }
+  const extra = other.length ? bytesToCode(new TextEncoder().encode(JSON.stringify(other.sort()))) : '';
+  const body = `S14.1.${encodeOwnershipGroup(groups.pk)}.${encodeOwnershipGroup(groups.bonus)}.${extra}`;
+  return `${body}.${ownershipChecksum(body)}`;
+}
+
+function decodeOwnershipCode(code) {
+  const text = code.trim();
+  if (text.startsWith('{')) return parseOwnedOfficers(text);
+  const parts = text.split('.');
+  if (parts.length !== 6 || parts[0] !== 'S14' || parts[1] !== '1'
+      || ownershipChecksum(parts.slice(0, 5).join('.')) !== parts[5]) {
+    throw new Error('保持状態コードの形式が不正です。');
+  }
+  const extra = parts[4]
+    ? JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(codeToBytes(parts[4])))
+    : [];
+  if (!Array.isArray(extra)) throw new Error('保持状態コードの形式が不正です。');
+  return parseOwnedOfficers(JSON.stringify({
+    version: 1,
+    officers: [...decodeOwnershipGroup(parts[2], 'pk'), ...decodeOwnershipGroup(parts[3], 'bonus'), ...extra],
+  }));
+}
+
+function matchesOwnership(officer, conditions, filter, ownedOfficers) {
+  const owned = ownedOfficers.has(officer._id);
+  return (filter === 'all' || (filter === 'owned' && owned) || (filter === 'unowned' && !owned))
+    && matchesOfficer(officer, conditions);
+}
+
 function getDetailSections(fields) {
   const detailTraitFields = getNumberedFields(fields, '個性', 5);
   const detailTacticFields = getNumberedFields(fields, '戦法', 5);
@@ -320,7 +485,8 @@ if (typeof module !== 'undefined') {
   module.exports = {
     matchesOfficer, sortOfficers, changeSort, restoreOfficerOrder, findDetailOfficer,
     categoryFields, getCategoryOptions, getTacticGroups, getDetailSections, getReferenceInfo, decryptOfficers,
-    getOfficerDisplayNames, getNumberedFields,
+    getOfficerDisplayNames, getNumberedFields, parseOwnedOfficers, serializeOwnedOfficers, matchesOwnership,
+    encodeOwnershipCode, decodeOwnershipCode,
   };
 }
 
@@ -342,6 +508,11 @@ if (typeof document !== 'undefined') {
   const categoryFilters = document.getElementById('category-filters');
   const detailContent = document.getElementById('detail-content');
   const tooltip = document.getElementById('detail-tooltip');
+  const ownershipFilter = document.getElementById('ownership-filter');
+  const ownershipStatus = document.getElementById('ownership-status');
+  const ownershipCode = document.getElementById('ownership-code');
+  const ownershipImport = document.getElementById('ownership-import');
+  const ownershipExport = document.getElementById('ownership-export');
 
   async function initialize() {
     function setPageVisibility(isDetail) {
@@ -390,6 +561,59 @@ if (typeof document !== 'undefined') {
     };
     const traitFieldsForData = categoryFieldsForData.個性;
     const displayNames = getOfficerDisplayNames(officers);
+    const ownershipStorageKey = 'sangokushi14-owned-officers-v1';
+    const knownIds = new Set(officers.map(officer => officer._id));
+    const validOfficerIds = knownIds.size === officers.length
+      && officers.every(officer => typeof officer._id === 'string' && officer._id);
+    let ownedOfficers = new Set();
+    let ownershipReady = false;
+    let ownershipReadable = false;
+
+    function showOwnershipStatus(message = '') {
+      const missing = [...ownedOfficers].filter(id => !knownIds.has(id)).length;
+      const warning = missing ? `現在のデータに対応しない保持武将が${missing}件あります。記録は保持されています。` : '';
+      ownershipStatus.textContent = [message, warning].filter(Boolean).join(' ');
+    }
+
+    function loadOwnership() {
+      try {
+        if (!validOfficerIds) throw new Error('武将の固定IDが不正または重複しています。');
+        const saved = localStorage.getItem(ownershipStorageKey);
+        ownedOfficers = saved === null ? new Set() : parseOwnedOfficers(saved);
+        ownershipReady = true;
+        ownershipReadable = true;
+        ownershipFilter.disabled = false;
+        ownershipExport.disabled = false;
+        showOwnershipStatus();
+      } catch (error) {
+        console.error('保持武将の読み込みに失敗しました。', error);
+        ownershipReady = false;
+        ownershipReadable = false;
+        ownershipFilter.value = 'all';
+        ownershipFilter.disabled = true;
+        ownershipExport.disabled = true;
+        showOwnershipStatus('保持武将を読み込めませんでした。保存データを確認してください。');
+      }
+    }
+
+    function saveOwnership(next) {
+      try {
+        localStorage.setItem(ownershipStorageKey, serializeOwnedOfficers(next));
+        ownedOfficers = next;
+        ownershipReady = true;
+        ownershipReadable = true;
+        ownershipFilter.disabled = false;
+        ownershipExport.disabled = false;
+        showOwnershipStatus();
+        return true;
+      } catch (error) {
+        console.error('保持武将の保存に失敗しました。', error);
+        showOwnershipStatus('保持武将を保存できませんでした。ブラウザーの保存設定を確認してください。');
+        return false;
+      }
+    }
+
+    loadOwnership();
     const labels = { name: '名前', category: 'カテゴリ' };
     const labelFor = field => labels[field] || field;
     let sortState = {
@@ -751,13 +975,36 @@ if (typeof document !== 'undefined') {
 
     function createRow(officer) {
       const row = document.createElement('tr');
+      const ownershipCell = document.createElement('td');
+      const ownershipCheckbox = document.createElement('input');
+      ownershipCheckbox.type = 'checkbox';
+      ownershipCheckbox.className = 'ownership-checkbox';
+      ownershipCheckbox.dataset.officerId = officer._id;
+      ownershipCheckbox.checked = ownedOfficers.has(officer._id);
+      ownershipCheckbox.disabled = !ownershipReady;
+      const displayName = displayNames.get(officerIdentity(officer)) || officer.name;
+      ownershipCheckbox.setAttribute('aria-label', `${displayName}を保持`);
+      ownershipCheckbox.addEventListener('change', () => {
+        const next = new Set(ownedOfficers);
+        if (ownershipCheckbox.checked) next.add(officer._id);
+        else next.delete(officer._id);
+        if (!saveOwnership(next)) {
+          ownershipCheckbox.checked = ownedOfficers.has(officer._id);
+          return;
+        }
+        render();
+        const replacement = [...resultsList.querySelectorAll('.ownership-checkbox')]
+          .find(input => input.dataset.officerId === officer._id);
+        (replacement || ownershipFilter).focus({ preventScroll: true });
+      });
+      ownershipCell.append(ownershipCheckbox);
+      row.append(ownershipCell);
       const nameCell = document.createElement('th');
       nameCell.scope = 'row';
       const name = document.createElement('a');
       name.className = 'officer-link';
       name.dataset.officerName = officer.name;
       name.dataset.officerId = officerIdentity(officer);
-      const displayName = displayNames.get(officerIdentity(officer)) || officer.name;
       name.textContent = displayName;
       name.setAttribute('aria-label', `${displayName}の詳細`);
       name.href = `#${new URLSearchParams(officer._id
@@ -817,7 +1064,8 @@ if (typeof document !== 'undefined') {
           value: row.querySelector('input').value,
         });
       }
-      const matches = sortState.officers.filter(officer => matchesOfficer(officer, conditions));
+      const matches = sortState.officers
+        .filter(officer => matchesOwnership(officer, conditions, ownershipFilter.value, ownedOfficers));
       resultCount.textContent = `${matches.length.toLocaleString('ja-JP')}人`;
       emptyMessage.hidden = matches.length > 0;
       tableContainer.hidden = matches.length === 0;
@@ -841,6 +1089,7 @@ if (typeof document !== 'undefined') {
     function captureListState(selectedId) {
       return {
         allFields: allFields.value,
+        ownershipFilter: ownershipFilter.value,
         categories: Object.fromEntries([...categoryFilters.querySelectorAll('input')]
           .map(input => [input.dataset.category, input.value])),
         filters: [...filters.children].map(row => ({
@@ -859,6 +1108,7 @@ if (typeof document !== 'undefined') {
     function restoreListState(state) {
       const sortFields = [...tableContainer.querySelectorAll('[data-sort]')].map(button => button.dataset.sort);
       if (!state || typeof state.allFields !== 'string' || !Array.isArray(state.filters)
+          || (state.ownershipFilter !== undefined && !['all', 'owned', 'unowned'].includes(state.ownershipFilter))
           || (state.categories !== undefined && (!state.categories || typeof state.categories !== 'object'
             || Object.keys(categoryFields).some(category => typeof state.categories[category] !== 'string')))
           || state.filters.some(condition => !condition || !fields.includes(condition.field) || typeof condition.value !== 'string')
@@ -871,6 +1121,7 @@ if (typeof document !== 'undefined') {
       const ordered = restoreOfficerOrder(officers, state.order);
       sortState = { field: state.field, direction: state.direction, officers: ordered };
       allFields.value = state.allFields;
+      ownershipFilter.value = ownershipReadable ? state.ownershipFilter ?? 'all' : 'all';
       for (const input of categoryFilters.querySelectorAll('input')) {
         input.value = state.categories === undefined ? '' : state.categories[input.dataset.category];
       }
@@ -928,6 +1179,11 @@ if (typeof document !== 'undefined') {
 
     history.scrollRestoration = 'manual';
     window.addEventListener('hashchange', showRoute);
+    window.addEventListener('storage', event => {
+      if (event.key !== ownershipStorageKey && event.key !== null) return;
+      loadOwnership();
+      render();
+    });
     window.addEventListener('scroll', positionTableHeader, { passive: true });
     window.addEventListener('resize', positionTableHeader);
     for (const button of tableContainer.querySelectorAll('[data-sort]')) {
@@ -965,6 +1221,47 @@ if (typeof document !== 'undefined') {
       }
     });
     allFields.addEventListener('input', render);
+    ownershipFilter.addEventListener('change', render);
+    ownershipExport.addEventListener('click', async () => {
+      if (!ownershipReadable) {
+        showOwnershipStatus('保持武将を読み込めないため、コードを生成できません。');
+        return;
+      }
+      const code = encodeOwnershipCode(ownedOfficers);
+      ownershipCode.value = code;
+      ownershipCode.focus();
+      ownershipCode.select();
+      if (!navigator.clipboard?.writeText) {
+        showOwnershipStatus('コードを生成しました。選択された文字列をコピーしてください。');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(code);
+        showOwnershipStatus('保持状態コードをコピーしました。');
+      } catch (error) {
+        console.error('保持状態コードのコピーに失敗しました。', error);
+        showOwnershipStatus('自動コピーできませんでした。選択された文字列をコピーしてください。');
+      }
+    });
+    ownershipImport.addEventListener('click', () => {
+      let next;
+      try {
+        next = decodeOwnershipCode(ownershipCode.value);
+      } catch (error) {
+        console.error('保持状態コードの読み込みに失敗しました。', error);
+        showOwnershipStatus('保持状態コードを読み込めませんでした。保存済みの状態は変更されていません。');
+        return;
+      }
+      if (!validOfficerIds) {
+        showOwnershipStatus('武将の固定IDが不正なため、読み込みできません。');
+        return;
+      }
+      if (!confirm('現在の保持状態をコードの内容で置き換えます。よろしいですか？')) return;
+      if (saveOwnership(next)) {
+        showOwnershipStatus('保持武将を読み込みました。');
+        render();
+      }
+    });
     Object.entries(categoryFieldsForData)
       .forEach(([category, keys], index) => addCategoryFilter(category, keys, index));
     addFilter();

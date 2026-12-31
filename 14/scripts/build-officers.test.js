@@ -5,7 +5,36 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, readFileSync, rmSync, rmdirSync, statSync, writeFileSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { loadOrCreateKey, removeDetailUrls } = require('./build-officers.js');
+const { loadOrCreateKey, removeDetailUrls, officerFingerprint, assignStableOfficerIds } = require('./build-officers.js');
+
+test('固定IDは入力行の順序変更後も人物に対応する', () => {
+  const rows = [
+    { _id: 'pk-1', name: '劉基', 生年: '1311' },
+    { _id: 'pk-2', name: '劉基', 生年: '184' },
+  ];
+  const registry = rows.map(row => ({ id: row._id, fingerprint: officerFingerprint(row) }));
+  const reordered = [
+    { ...rows[1], _id: 'pk-1' },
+    { ...rows[0], _id: 'pk-2' },
+  ];
+  assert.deepEqual(assignStableOfficerIds(reordered, registry).map(row => row._id), ['pk-2', 'pk-1']);
+});
+
+test('未確認の変更やID台帳の重複は拒否する', () => {
+  const row = { _id: 'pk-1', name: '劉備', 生年: '161' };
+  const entry = { id: row._id, fingerprint: officerFingerprint(row) };
+  assert.throws(() => assignStableOfficerIds([{ ...row, 生年: '162' }], [entry]), /対応を確認/);
+  assert.throws(() => assignStableOfficerIds([row], [entry, entry]), /重複/);
+  assert.throws(() => assignStableOfficerIds([row, row], [entry]), /重複/);
+});
+
+test('公開済み武将データと固定ID台帳の対応が一致する', async () => {
+  const { decryptOfficers } = require('../app.js');
+  require('../data/officers.encrypted.js');
+  const rows = await decryptOfficers(globalThis.OFFICERS_ENCRYPTED);
+  const registry = require('../data/officer-ids.json');
+  assert.deepEqual(assignStableOfficerIds(rows, registry).map(row => row._id), rows.map(row => row._id));
+});
 
 function keyPathForTest(t) {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'officers-key-test-'));
