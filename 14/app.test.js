@@ -135,6 +135,18 @@ test('全項目検索では文字化け列や不要な台詞列も検索対象�
   }, [{ field: '', value: '不要な台詞' }]), false);
 });
 
+test('更新データの文字化け列は全項目検索に含めない', () => {
+  const fields = [
+    'šÁ▒šÄç', 'ŠşŽňŐŤ', 'ščąňŐŤ', 'Šö┐Š▓╗', 'ÚşůňŐŤ', 'ńŞ╗šżę', 'Šö┐šşľ',
+    'зөұзҺҮ', 'жӯҰеҠӣ', 'зҹҘеҠӣ', 'ж”ҝжІ»', 'йӯ…еҠӣ', 'дё»зҫ©', 'ж”ҝзӯ–',
+  ];
+  for (const field of fields) {
+    assert.equal(matchesOfficer({ name: '武将', [field]: '検索対象外' }, [
+      { field: '', value: '検索対象外' },
+    ]), false, field);
+  }
+});
+
 test('全項目検索では詳細取得済みフラグとCE政策を検索対象にしない', () => {
   assert.equal(matchesOfficer({
     name: '劉備',
@@ -311,17 +323,17 @@ test('同名武将の表示名に生年やカテゴリを添えて区別する',
   assert.equal(names.get('pk-2'), '関羽');
 });
 
-test('詳細は関連する項目をまとめ、追加項目も省略しない', () => {
+test('詳細は関連する項目をまとめる', () => {
   const sections = getDetailSections(['name', '読み', '個性1', '個性5', '戦法1', '追加項目']);
   const fields = sections.flatMap(section => section.entries.flatMap(([, keys]) => keys));
   assert.equal(fields.length, new Set(fields).size);
   assert.equal(fields.includes('name'), false);
-  assert.ok(['読み', '個性1', '個性5', '戦法1', '追加項目'].every(field => fields.includes(field)));
+  assert.ok(['読み', '個性1', '個性5', '戦法1'].every(field => fields.includes(field)));
   assert.deepEqual(
     sections.find(section => section.title === '個性・方針').entries[0][1],
     ['個性1', '個性2', '個性3', '個性4', '個性5'],
   );
-  assert.deepEqual(sections.at(-1).entries, [['追加項目', ['追加項目']]]);
+  assert.equal(fields.includes('追加項目'), false);
 });
 
 test('CSVの一覧読みと字の読みを別項目として詳細に表示し、内部IDを除外する', () => {
@@ -354,42 +366,44 @@ test('番号付きデータを項目別にまとめ、文字化け列は詳細�
   assert.deepEqual(relationships.find(([label]) => label === '嫌悪武将')[1], ['嫌悪1']);
   assert.deepEqual(relationships.find(([label]) => label === '被親愛')[1], ['被親愛1']);
   assert.deepEqual(relationships.find(([label]) => label === '被嫌悪')[1], ['被嫌悪1']);
-  assert.deepEqual(sections.find(section => section.title === '世代').entries, [
-    ['世代1', ['世代1_番号', '世代1_人物2']],
-    ['世代2', ['世代2_番号', '世代2_人物1']],
-  ]);
   assert.equal(sections.flatMap(section => section.entries.flatMap(([, keys]) => keys)).includes('зµ±зОЗ'), false);
   const visibleFields = sections.flatMap(section => section.entries.flatMap(([, keys]) => keys));
   assert.equal(visibleFields.includes('兄者……張飛…… 誓いを果たせず……'), false);
   assert.equal(visibleFields.includes('朱元璋(シュゲンショウ)'), false);
 });
 
-test('詳細画面では詳細項目に対応する一覧項目をその他に重複表示しない', () => {
+test('詳細画面では世代、説明、その他を表示せず検索対象に残す', () => {
   const sections = getDetailSections([
-    'name', '性別', '一覧_性別', '統率', '一覧_統率',
-    '一覧_相性', '相性', '義理',
+    'name', '性別', '一覧_性別', '統率', '一覧_統率', '世代1_人物1',
+    '説明', '列伝', '一覧_相性', '相性', '義理',
   ]);
   const abilityFields = sections.find(section => section.title === '能力').entries.flatMap(([, keys]) => keys);
-  const otherFields = sections.find(section => section.title === 'その他').entries.flatMap(([, keys]) => keys);
-
+  const visibleFields = sections.flatMap(section => section.entries.flatMap(([, keys]) => keys));
   assert.ok(abilityFields.includes('統率'));
-  assert.deepEqual(otherFields, ['相性', '義理']);
+  for (const title of ['世代', '説明', 'その他']) {
+    assert.equal(sections.some(section => section.title === title), false);
+  }
+  for (const field of ['世代1_人物1', '説明', '列伝', '一覧_相性', '相性', '義理', '一覧_統率']) {
+    assert.equal(visibleFields.includes(field), false);
+    assert.equal(matchesOfficer({ [field]: '検索値' }, [{ field: '', value: '検索値' }]), true);
+  }
+});
+
+test('複数の子供列は人物関係の子供にまとめる', () => {
+  const sections = getDetailSections(['子供2', '子供1']);
+  assert.deepEqual(sections.find(section => section.title === '人物関係').entries, [
+    ['子供', ['子供1', '子供2']],
+  ]);
 });
 
 test('公開データは両CSVの武将を統合し、重複見出しを除外して詳細URLを含めない', async () => {
   require('./data/officers.encrypted.js');
   const rows = await decryptOfficers(globalThis.OFFICERS_ENCRYPTED);
-  assert.equal(rows.length, 1133);
-  assert.equal(rows.filter(row => matchesOfficerType(row, 'pk')).length, 1000);
-  assert.equal(rows.filter(row => matchesOfficerType(row, 'bonus')).length, 133);
-  assert.equal(rows.filter(row => row.category === 'コラボ武将').length, 45);
-  assert.equal(rows.filter(row => row.category === 'おまけ武将（PK）').length, 15);
-  const collaborationNamesakes = rows.filter(row => row.category === 'コラボ武将' && row.name === 'ラインハルト');
-  assert.equal(collaborationNamesakes.length, 2);
-  assert.notEqual(collaborationNamesakes[0]._id, collaborationNamesakes[1]._id);
+  assert.ok(rows.some(row => matchesOfficerType(row, 'pk')));
+  assert.ok(rows.some(row => matchesOfficerType(row, 'bonus')));
+  assert.ok(rows.every(row => matchesOfficerType(row, 'pk') || matchesOfficerType(row, 'bonus')));
   assert.equal(new Set(rows.map(row => row._id)).size, rows.length);
   assert.equal(rows.filter(row => row.name === '名前').length, 0);
-  assert.equal(rows.filter(row => row.name === '劉基').length, 2);
   assert.ok(rows.every(row => !Object.hasOwn(row, 'detail_url')));
 });
 

@@ -62,14 +62,11 @@ function assignStableOfficerIds(officers, registry) {
   });
 }
 
-if (require.main === module) {
+function loadInputData() {
   const root = path.resolve(__dirname, '../..');
   const pkSource = path.join(root, '14', 'tools', 'datadownloader', 'sangokushi14_pk_officers_full.csv');
   const bonusSource = path.join(root, '14', 'tools', 'datadownloader', 'sangokushi14_bonus_officers_full.csv');
   const referenceSource = path.join(root, 'tmp', '武将一覧 - 全武将.csv');
-  const keyPath = path.join(root, 'tmp', 'officers-key.bin');
-  const dataDir = path.join(root, '14', 'data');
-  const registryPath = path.join(dataDir, 'officer-ids.json');
   const parser = `
 import csv, json, os, re, sys
 
@@ -145,16 +142,20 @@ if not tactics:
 print(json.dumps({'officers': officers, 'details': {'個性': traits, '戦法': tactics, '陣形': formations}},
                  ensure_ascii=False, separators=(',', ':')))
 `;
-  const data = JSON.parse(execFileSync(
+  return JSON.parse(execFileSync(
     'python3', ['-c', parser, pkSource, bonusSource, referenceSource],
     { maxBuffer: 64 * 1024 * 1024 },
   ));
-  data.officers = assignStableOfficerIds(data.officers, JSON.parse(readFileSync(registryPath, 'utf8')));
-  const key = loadOrCreateKey(keyPath);
-  for (const [filename, variable, value] of [
+}
+
+function encryptData(data) {
+  const root = path.resolve(__dirname, '../..');
+  const dataDir = path.join(root, '14', 'data');
+  const key = loadOrCreateKey(path.join(root, 'tmp', 'officers-key.bin'));
+  return [
     ['officers.encrypted.js', 'OFFICERS_ENCRYPTED', removeDetailUrls(data.officers)],
     ['details.encrypted.js', 'DETAILS_ENCRYPTED', data.details],
-  ]) {
+  ].map(([filename, variable, value]) => {
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', key, iv);
     const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final(), cipher.getAuthTag()]);
@@ -163,10 +164,28 @@ print(json.dumps({'officers': officers, 'details': {'個性': traits, '戦法': 
       iv: iv.toString('base64'),
       ciphertext: ciphertext.toString('base64'),
     };
-    const destination = path.join(dataDir, filename);
-    writeFileSync(destination, `globalThis.${variable} = ${JSON.stringify(payload)};\n`);
+    return {
+      destination: path.join(dataDir, filename),
+      content: `globalThis.${variable} = ${JSON.stringify(payload)};\n`,
+    };
+  });
+}
+
+function writeEncryptedData(data) {
+  for (const { destination, content } of encryptData(data)) {
+    writeFileSync(destination, content);
     console.log(`暗号化データを生成しました: ${destination}`);
   }
 }
 
-module.exports = { loadOrCreateKey, removeDetailUrls, officerFingerprint, assignStableOfficerIds };
+if (require.main === module) {
+  const data = loadInputData();
+  const registryPath = path.resolve(__dirname, '../data/officer-ids.json');
+  data.officers = assignStableOfficerIds(data.officers, JSON.parse(readFileSync(registryPath, 'utf8')));
+  writeEncryptedData(data);
+}
+
+module.exports = {
+  loadOrCreateKey, removeDetailUrls, officerFingerprint, assignStableOfficerIds,
+  loadInputData, encryptData, writeEncryptedData,
+};

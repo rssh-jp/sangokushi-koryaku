@@ -36,6 +36,8 @@ const relationshipFieldGroups = [
 ];
 const hiddenFields = new Set([
   'зµ±зОЗ', 'ж≠¶еКЫ', 'зЯ•еКЫ', 'жФњж≤ї', 'й≠ЕеКЫ', 'дЄїзЊ©', 'жФњз≠Ц',
+  'šÁ▒šÄç', 'ŠşŽňŐŤ', 'ščąňŐŤ', 'Šö┐Š▓╗', 'ÚşůňŐŤ', 'ńŞ╗šżę', 'Šö┐šşľ',
+  'зөұзҺҮ', 'жӯҰеҠӣ', 'зҹҘеҠӣ', 'ж”ҝжІ»', 'йӯ…еҠӣ', 'дё»зҫ©', 'ж”ҝзӯ–',
   '詳細取得済',
   '兄者……張飛…… 誓いを果たせず……',
   '曹操が覇道…… 未だ敷けておらぬというに……',
@@ -90,25 +92,6 @@ function getRelationshipEntries(fields) {
       return [label, keys];
     })
     .filter(([, keys]) => keys.length > 0);
-}
-
-function getGenerationEntries(fields) {
-  const generations = new Map();
-  for (const field of fields) {
-    const match = /^(世代\d+)_(番号|人物\d+)$/.exec(field);
-    if (!match) continue;
-    if (!generations.has(match[1])) generations.set(match[1], []);
-    generations.get(match[1]).push(field);
-  }
-  return [...generations]
-    .sort(([left], [right]) => Number(left.match(/\d+/)[0]) - Number(right.match(/\d+/)[0]))
-    .map(([label, keys]) => [
-      label,
-      keys.sort((left, right) => {
-        const order = field => field.endsWith('_番号') ? 0 : Number(field.match(/人物(\d+)$/)?.[1] || 0);
-        return order(left) - order(right);
-      }),
-    ]);
 }
 
 function getOfficerDisplayNames(officers) {
@@ -391,14 +374,13 @@ function getDetailSections(fields) {
   const detailTacticFields = getNumberedFields(fields, '戦法', 5);
   const detailFormationFields = getNumberedFields(fields, '陣形', 5);
   const relationEntries = getRelationshipEntries(fields);
-  const generationEntries = getGenerationEntries(fields);
   const readingEntries = fields.includes('一覧_読み')
     ? [['読み', ['一覧_読み']],
       ...(fields.includes('字') ? [['字', ['字']]] : []),
       ...(fields.includes('読み') ? [['字の読み', ['読み']]] : [])]
     : [['読み', ['読み']],
       ...(fields.includes('字') ? [['字', ['字']]] : [])];
-  const sections = [
+  return [
     { title: '基本情報', entries: [
       ...readingEntries, ['カテゴリ', ['category']], ['性別', ['性別']],
       ['生年', ['生年']], ['没年', ['没年']], ['寿命', ['寿命']],
@@ -411,21 +393,7 @@ function getDetailSections(fields) {
       ['戦法', detailTacticFields], ['陣形', detailFormationFields],
     ] },
     ...(relationEntries.length ? [{ title: '人物関係', wide: true, entries: relationEntries }] : []),
-    ...(generationEntries.length ? [{ title: '世代', wide: true, entries: generationEntries }] : []),
-    { title: '説明', wide: true, entries: [
-      ['説明', ['説明']],
-    ] },
   ];
-  const covered = new Set(['name', ...sections.flatMap(section => section.entries.flatMap(([, keys]) => keys))]);
-  const extras = fields.filter(field => {
-    const detailField = field.startsWith('一覧_') ? field.slice('一覧_'.length) : null;
-    return !covered.has(field) && field !== '_id' && !isHiddenField(field)
-      && !(detailField && fields.includes(detailField));
-  });
-  if (extras.length) {
-    sections.push({ title: 'その他', wide: true, entries: extras.map(field => [field, [field]]) });
-  }
-  return sections;
 }
 
 function getReferenceInfo(details, field, value) {
@@ -966,7 +934,7 @@ if (typeof document !== 'undefined') {
           const term = document.createElement('dt');
           const description = document.createElement('dd');
           term.textContent = label;
-          const groupedValues = keys.length > 1 || section.title === '人物関係' || section.title === '世代';
+          const groupedValues = keys.length > 1 || section.title === '人物関係';
           const shownKeys = groupedValues
             ? keys.filter(field => officer[field] && officer[field] !== '-')
             : keys;
